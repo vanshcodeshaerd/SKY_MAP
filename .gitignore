@@ -12,7 +12,8 @@ __pycache__/
 *.egg-info/
 .DS_Store
 .env
-.env.local
+.env.*
+!.env.example
 
 # Local import artifacts (integrated code lives in frontend/)
 _import_orbitarium/

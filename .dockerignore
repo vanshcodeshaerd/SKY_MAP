@@ -13,9 +13,16 @@ __pycache__
 .pytest_cache
 .mypy_cache
 
-# Git and OS metadata
+# Git, secrets, and OS metadata
 .git
 .gitignore
+.env
+.env.*
 .vscode
 .DS_Store
 *.log
+
+# Local import artifacts & tests
+_import_orbitarium
+orbitarium-planet-atlas*.zip
+backend/tests

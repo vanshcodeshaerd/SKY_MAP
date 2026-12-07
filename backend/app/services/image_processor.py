@@ -6,6 +6,8 @@ from typing import Any, Dict, List
 import cv2
 import numpy as np
 
+from app.core.config import settings
+
 
 def process_solar_image(image_bytes: bytes, threshold_val: int = 240) -> Dict[str, Any]:
     """
@@ -21,6 +23,12 @@ def process_solar_image(image_bytes: bytes, threshold_val: int = 240) -> Dict[st
         raise ValueError("Invalid image file format or corrupted buffer")
 
     height, width, _ = frame.shape
+    if (
+        width > settings.max_image_dimension
+        or height > settings.max_image_dimension
+        or (width * height) > settings.max_image_pixels
+    ):
+        raise ValueError("Image dimensions exceed maximum allowed limits")
 
     # 1. Convert to Grayscale
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
