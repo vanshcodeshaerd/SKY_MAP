@@ -83,6 +83,7 @@ function AppMain({
     coldStartHint: false,
   });
   const [selectedBody, setSelectedBody] = useState<CelestialBodyId>('Sun');
+  const [capturedArFile, setCapturedArFile] = useState<File | null>(null);
 
   const { orientation, needsPermission, requestPermission } = useDeviceOrientation();
   const {
@@ -213,6 +214,9 @@ function AppMain({
               location={location}
               currentDate={currentDate}
               serverOnline={serverHealth.online}
+              setCurrentDate={setCurrentDate}
+              isLive={isLive}
+              setIsLive={setIsLive}
               orientation={orientation}
               needsOrientationPermission={needsPermission}
               onRequestOrientationPermission={requestPermission}
@@ -229,9 +233,18 @@ function AppMain({
                 setSelectedBody(id);
                 setActiveTab('sky3d');
               }}
+              onCaptureToCvLab={(file) => {
+                setCapturedArFile(file);
+                setActiveTab('cvlab');
+              }}
             />
           )}
-          {activeTab === 'cvlab' && <CVLab />}
+          {activeTab === 'cvlab' && (
+            <CVLab
+              initialFile={capturedArFile}
+              onConsumeInitialFile={() => setCapturedArFile(null)}
+            />
+          )}
         </main>
       )}
 

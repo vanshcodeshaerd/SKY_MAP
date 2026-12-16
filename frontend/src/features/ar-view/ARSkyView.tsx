@@ -15,6 +15,8 @@ import {
   Sliders,
   MapPin,
   Radio,
+  Clock,
+  ScanLine,
 } from 'lucide-react';
 import {
   GeodeticLocation,
@@ -48,6 +50,9 @@ interface ARSkyViewProps {
   location: GeodeticLocation;
   currentDate: Date;
   serverOnline?: boolean;
+  setCurrentDate?: (d: Date) => void;
+  isLive?: boolean;
+  setIsLive?: (live: boolean) => void;
   orientation: DeviceOrientationState;
   needsOrientationPermission: boolean;
   onRequestOrientationPermission: () => Promise<boolean>;
@@ -61,12 +66,16 @@ interface ARSkyViewProps {
   onRequestGps?: () => void;
   gpsLoading?: boolean;
   onNavigateTo3DExplorer?: (body: CelestialBodyId) => void;
+  onCaptureToCvLab?: (file: File) => void;
 }
 
 export function ARSkyView({
   location,
   currentDate,
   serverOnline = false,
+  setCurrentDate,
+  isLive = true,
+  setIsLive,
   orientation,
   needsOrientationPermission,
   onRequestOrientationPermission,
@@ -80,6 +89,7 @@ export function ARSkyView({
   onRequestGps,
   gpsLoading,
   onNavigateTo3DExplorer,
+  onCaptureToCvLab,
 }: ARSkyViewProps) {
   const { setArBodyLocked, reportArAlignmentHold, alignmentHoldProgress, progress } =
     useMissionProgressContext();
@@ -248,6 +258,10 @@ export function ARSkyView({
   const [projectedConstellations, setProjectedConstellations] = useState<
     { x1: number; y1: number; x2: number; y2: number; visible: boolean }[]
   >([]);
+  const [projectedConstellationLabels, setProjectedConstellationLabels] = useState<
+    { name: string; x: number; y: number }[]
+  >([]);
+  const [isTimeTravelOpen, setIsTimeTravelOpen] = useState<boolean>(false);
 
   // Projected star points for AR canvas overlay
   const [projectedStars, setProjectedStars] = useState<
@@ -471,9 +485,13 @@ export function ARSkyView({
         });
         setProjectedStars(starList);
 
-        // Constellation lines
+        // Constellation lines & centroid labels
         const lines: any[] = [];
+        const labels: { name: string; x: number; y: number }[] = [];
         CONSTELLATION_DEFS.forEach((c) => {
+          let sumX = 0;
+          let sumY = 0;
+          let pts = 0;
           c.lines.forEach(([idA, idB]) => {
             const pA = projectedStarCoords.get(idA);
             const pB = projectedStarCoords.get(idB);
@@ -485,10 +503,28 @@ export function ARSkyView({
                 y2: pB.v,
                 visible: true,
               });
+              if (pA.inFront) {
+                sumX += pA.u;
+                sumY += pA.v;
+                pts++;
+              }
+              if (pB.inFront) {
+                sumX += pB.u;
+                sumY += pB.v;
+                pts++;
+              }
             }
           });
+          if (pts > 0) {
+            labels.push({
+              name: c.name.split(' (')[0],
+              x: sumX / pts,
+              y: sumY / pts,
+            });
+          }
         });
         setProjectedConstellations(lines);
+        setProjectedConstellationLabels(labels);
       }
     };
 
@@ -1041,19 +1077,36 @@ export function ARSkyView({
             </g>
           )}
 
-          {/* Constellation Lines */}
+          {/* Constellation Lines & Labels */}
           {constellationsLayerOn &&
             projectedConstellations.map((line, i) => (
               <line
                 key={`line-${i}`}
                 x1={line.x1}
                 y1={line.y1}
-                x2={line.y2}
+                x2={line.x2}
+                y2={line.y2}
                 stroke={nightVisionMode ? '#ef4444' : '#38bdf8'}
                 strokeWidth={1.2}
                 strokeDasharray="3 3"
                 opacity={nightVisionMode ? 0.35 : 0.55}
               />
+            ))}
+          {constellationsLayerOn &&
+            projectedConstellationLabels.map((lbl, i) => (
+              <text
+                key={`clabel-${i}`}
+                x={lbl.x}
+                y={lbl.y}
+                textAnchor="middle"
+                fill={nightVisionMode ? '#f87171' : '#7dd3fc'}
+                fontSize={10}
+                fontWeight="600"
+                fontFamily="monospace"
+                opacity={0.75}
+              >
+                {lbl.name.toUpperCase()}
+              </text>
             ))}
 
           {/* Stars */}
@@ -1308,8 +1361,48 @@ export function ARSkyView({
           </button>
         </div>
 
-        {/* Uncluttered Top Right Action Bar (Mode Pill + Layers Button) */}
+        {/* Uncluttered Top Right Action Bar (Capture -> CV Lab + Time-Travel + Mode Pill + Layers Button) */}
         <div className="absolute top-10 right-3 z-30 flex items-center gap-1.5 pointer-events-auto">
+          {onCaptureToCvLab && isCameraActive && viewMode === 'ar' && (
+            <button
+              onClick={() => {
+                const video = videoRef.current;
+                if (!video || video.videoWidth === 0 || video.videoHeight === 0) return;
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return;
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob((blob) => {
+                  if (!blob) return;
+                  const file = new File([blob], `ar-sky-${Date.now()}.png`, { type: 'image/png' });
+                  onCaptureToCvLab(file);
+                }, 'image/png');
+              }}
+              className="px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 border backdrop-blur-md transition shadow-md bg-emerald-500/90 text-slate-950 border-emerald-400 hover:bg-emerald-400"
+              title="Capture live camera frame and analyze in CV Lab"
+            >
+              <ScanLine className="w-3.5 h-3.5" />
+              <span className="text-[11px] hidden sm:inline">CV Snap</span>
+            </button>
+          )}
+
+          {setCurrentDate && (
+            <button
+              onClick={() => setIsTimeTravelOpen(!isTimeTravelOpen)}
+              className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 border backdrop-blur-md transition shadow-md ${
+                !isLive || isTimeTravelOpen
+                  ? 'bg-sky-500 text-slate-950 border-sky-400 font-bold'
+                  : 'bg-slate-900/80 text-slate-200 border-slate-800 hover:bg-slate-800'
+              }`}
+              title="Time-Travel Scrubber (Inspect sky at any date/time)"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span className="text-[11px] hidden sm:inline">{isLive ? 'Live' : 'Time-Travel'}</span>
+            </button>
+          )}
+
           {/* Auto-Scan Mode Switch Pill */}
           <button
             onClick={() => setAutoScanMode(!autoScanMode)}
@@ -1353,6 +1446,96 @@ export function ARSkyView({
         </div>
 
         {/* Uncluttered Display & Tools Popover Menu */}
+        {isTimeTravelOpen && setCurrentDate && (
+          <div className="absolute top-20 left-3 right-3 sm:left-auto sm:right-3 sm:w-80 bg-slate-950/95 backdrop-blur-xl border border-slate-800 p-3.5 rounded-2xl shadow-2xl z-40 space-y-2.5 pointer-events-auto text-xs animate-fade-in">
+            <div className="flex items-center justify-between pb-1.5 border-b border-slate-800">
+              <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-sky-400" />
+                <span>AR Time-Travel Scrubber</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setIsLive?.(true);
+                    setCurrentDate(new Date());
+                  }}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono border ${
+                    isLive
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  Reset Live
+                </button>
+                <button
+                  onClick={() => setIsTimeTravelOpen(false)}
+                  className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <input
+                type="date"
+                value={currentDate.toISOString().slice(0, 10)}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const [y, m, d] = e.target.value.split('-').map(Number);
+                  const next = new Date(currentDate);
+                  next.setFullYear(y, m - 1, d);
+                  setIsLive?.(false);
+                  setCurrentDate(next);
+                }}
+                className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 font-mono text-[11px]"
+              />
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => {
+                    setIsLive?.(false);
+                    setCurrentDate(new Date(currentDate.getTime() - 3600_000));
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 hover:bg-slate-800 font-mono"
+                >
+                  -1h
+                </button>
+                <button
+                  onClick={() => {
+                    setIsLive?.(false);
+                    setCurrentDate(new Date(currentDate.getTime() + 3600_000));
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 hover:bg-slate-800 font-mono"
+                >
+                  +1h
+                </button>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                <span>Time of Day</span>
+                <span className="text-sky-300">
+                  {String(currentDate.getHours()).padStart(2, '0')}:
+                  {String(currentDate.getMinutes()).padStart(2, '0')}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1439}
+                value={currentDate.getHours() * 60 + currentDate.getMinutes()}
+                onChange={(e) => {
+                  const mins = Number(e.target.value);
+                  const next = new Date(currentDate);
+                  next.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+                  setIsLive?.(false);
+                  setCurrentDate(next);
+                }}
+                className="w-full accent-sky-400"
+              />
+            </div>
+          </div>
+        )}
+
         {isLayersOpen && (
           <div className="absolute top-20 right-3 w-64 max-w-[85vw] bg-slate-950/95 backdrop-blur-xl border border-slate-800 p-3.5 rounded-2xl shadow-2xl z-40 space-y-3 pointer-events-auto text-xs animate-fade-in">
             <div className="flex items-center justify-between pb-1.5 border-b border-slate-800">

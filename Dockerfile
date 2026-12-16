@@ -37,7 +37,13 @@ COPY backend/app ./app
 # Copy compiled frontend SPA assets from Stage 1 into static directory
 COPY --from=frontend-builder /build/dist ./static
 
+# Run as non-root user
+RUN useradd --create-home --shell /bin/bash appuser && chown -R appuser:appuser /app
+USER appuser
+
 # Set production environment variables
+ENV ENVIRONMENT=production
+ENV ENABLE_DOCS=false
 ENV HOST=0.0.0.0
 ENV PORT=8000
 ENV PYTHONUNBUFFERED=1
