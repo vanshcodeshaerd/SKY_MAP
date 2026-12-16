@@ -1,10 +1,15 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Upload, Sparkles, Sliders, AlertTriangle, Layers, Info, Image as ImageIcon } from 'lucide-react';
 import { VisionProcessResult } from '../../types/astronomy';
 import { uploadVisionImage } from '../../services/api';
 import { useMissionProgressContext } from '../../hooks/useMissionProgress';
 
-export function CVLab() {
+interface CVLabProps {
+  initialFile?: File | null;
+  onConsumeInitialFile?: () => void;
+}
+
+export function CVLab({ initialFile, onConsumeInitialFile }: CVLabProps = {}) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -13,6 +18,35 @@ export function CVLab() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<VisionProcessResult | null>(null);
   const { markCvLabProcessed } = useMissionProgressContext();
+
+  useEffect(() => {
+    if (!initialFile) return;
+    setSelectedFile(initialFile);
+    setPreviewUrl(URL.createObjectURL(initialFile));
+    setResult(null);
+    setError(null);
+    onConsumeInitialFile?.();
+
+    let cancelled = false;
+    setLoading(true);
+    uploadVisionImage(initialFile, threshold)
+      .then((res) => {
+        if (!cancelled) {
+          setResult(res);
+          markCvLabProcessed();
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) setError(err.message || 'Vision analysis failed');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialFile]);
 
   // Handle image file selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {

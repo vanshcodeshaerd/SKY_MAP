@@ -29,6 +29,7 @@ import {
 import { fetchServerSolarPosition } from '../../services/api';
 import { useMissionProgressContext } from '../../hooks/useMissionProgress';
 import { CelestialBodySelector } from '../../components/CelestialBodySelector';
+import { CelestialEventsCard } from '../../components/CelestialEventsCard';
 import { getPlanetThumbnail } from '../../services/planetTextures';
 
 interface SolarDashboardProps {
@@ -640,6 +641,13 @@ export function SolarDashboard({
           </div>
         )}
       </div>
+
+      <CelestialEventsCard
+        location={location}
+        currentDate={currentDate}
+        allPositions={allPositions}
+        onSelectBody={onSelectBody}
+      />
     </div>
   );
 }

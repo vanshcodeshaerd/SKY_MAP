@@ -78,6 +78,7 @@ function AppMain({
   const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
   const [serverOnline, setServerOnline] = useState<boolean>(false);
   const [selectedBody, setSelectedBody] = useState<CelestialBodyId>('Sun');
+  const [capturedArFile, setCapturedArFile] = useState<File | null>(null);
 
   const { orientation, needsPermission, requestPermission } = useDeviceOrientation();
   const {
@@ -191,6 +192,9 @@ function AppMain({
             <ARSkyView
               location={location}
               currentDate={currentDate}
+              setCurrentDate={setCurrentDate}
+              isLive={isLive}
+              setIsLive={setIsLive}
               orientation={orientation}
               needsOrientationPermission={needsPermission}
               onRequestOrientationPermission={requestPermission}
@@ -207,9 +211,18 @@ function AppMain({
                 setSelectedBody(id);
                 setActiveTab('sky3d');
               }}
+              onCaptureToCvLab={(file) => {
+                setCapturedArFile(file);
+                setActiveTab('cvlab');
+              }}
             />
           )}
-          {activeTab === 'cvlab' && <CVLab />}
+          {activeTab === 'cvlab' && (
+            <CVLab
+              initialFile={capturedArFile}
+              onConsumeInitialFile={() => setCapturedArFile(null)}
+            />
+          )}
         </main>
       )}
 
