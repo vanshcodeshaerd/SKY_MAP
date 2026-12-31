@@ -28,7 +28,7 @@ export const SOLAR_SYSTEM_SCOPE_URLS: Record<string, string> = {
   SaturnRing: '/textures/saturn_ring_alpha.webp',
   Uranus: '/textures/uranus.webp',
   Neptune: '/textures/neptune.webp',
-  MilkyWay: '/textures/stars_milky_way.jpg',
+  MilkyWay: '/textures/stars_milky_way.webp',
 };
 
 /**
@@ -781,7 +781,3 @@ export function getPlanetTexture(bodyId: string): THREE.CanvasTexture {
   }
 }
 
-/** Small picture of a body, rendered in 3D from the same surface maps (see /public/worlds). */
-export function getPlanetThumbnail(bodyId: string, _size: number = 96): string {
-  return `/worlds/${bodyId.toLowerCase()}.webp`;
-}

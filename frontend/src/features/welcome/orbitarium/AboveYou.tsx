@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { MapPin, Rocket, Telescope } from 'lucide-react';
 import { CELESTIAL_BODIES, CELESTIAL_BODY_LIST, type CelestialBodyId, type GeodeticLocation } from '../../../types/astronomy';
 import { getAllCelestialPositions } from '../../../services/astronomyEngine';
-import { getPlanetThumbnail } from '../../../services/planetTextures';
+import { getPlanetThumbnail } from '../../../services/planetPictures';
 import { clock, directionWord, heightWord, nextTimes, seeing } from '../../../services/skyWords';
 
 interface Props {

@@ -1,5 +1,5 @@
 /** The front page flight: scroll from sunrise over Earth, past real worlds and Orion, to the whole solar system. */
-import { Suspense, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useTexture } from '@react-three/drei';
 import * as THREE from 'three';
@@ -126,13 +126,14 @@ void main(){
 interface Flight { t: number; sun: THREE.Vector3 }
 type FlightRef = MutableRefObject<Flight>;
 
-function World({ stop, flight, map, lean = 0, spin = 0.02, start = 0, bump = 0, air, extra }: {
-  stop: number; flight: FlightRef; map: string; lean?: number; spin?: number; start?: number; bump?: number; air?: string;
+function World({ stop, flight, onArrive, map, lean = 0, spin = 0.02, start = 0, bump = 0, air, extra }: {
+  stop: number; flight: FlightRef; onArrive: (i: number) => void; map: string; lean?: number; spin?: number; start?: number; bump?: number; air?: string;
   extra?: { kind: 1; night: string; clouds: string } | { kind: 2; ring: string };
 }) {
   const { at, r } = STOPS[stop];
   const urls = [map, ...(extra?.kind === 1 ? [extra.night, extra.clouds] : extra?.kind === 2 ? [extra.ring] : [])].map((n) => `/textures/${n}.webp`);
   const tex = useTexture(urls);
+  useEffect(() => onArrive(stop), [stop, onArrive]);
   const root = useRef<THREE.Group>(null);
   const ball = useRef<THREE.Mesh>(null);
   const gl = useThree((s) => s.gl);
@@ -189,16 +190,39 @@ function World({ stop, flight, map, lean = 0, spin = 0.02, start = 0, bump = 0, 
 }
 
 const starColour = (bv: number) => new THREE.Color(bv < 0 ? '#a9c4ff' : bv < 0.4 ? '#dfe8ff' : bv < 0.9 ? '#fff4dc' : bv < 1.4 ? '#ffd9a8' : '#ffb680');
+const STARS_STOP = 5;
+/** Pictures are fetched one stop ahead, so opening the page only needs Earth. */
+const seenFar = (reached: number, stop: number) => reached >= stop - 1;
 const FIGURES = ['Ori', 'Tau', 'CMa', 'Gem'];
 const SKY = 500;
 const place = (e: Vec, r = SKY) => v3(...e).multiplyScalar(r);
 
+function MilkyWay() {
+  const milky = useTexture('/textures/stars_milky_way.webp');
+  // The Milky Way photo-map is drawn along our galaxy, so it is turned to match the stars
+  const band = useMemo(() => {
+    milky.colorSpace = THREE.SRGBColorSpace;
+    const pole = v3(...eqVec(192.859, 27.128)), core = v3(...eqVec(266.405, -28.936)), side = pole.clone().cross(core);
+    const g = new THREE.SphereGeometry(1, 96, 48);
+    const p = g.attributes.position, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const lon = (0.5 - uv.getX(i)) * Math.PI * 2, lat = (uv.getY(i) - 0.5) * Math.PI;
+      const at = core.clone().multiplyScalar(Math.cos(lat) * Math.cos(lon)).addScaledVector(side, Math.cos(lat) * Math.sin(lon)).addScaledVector(pole, Math.sin(lat));
+      p.setXYZ(i, at.x * SKY * 1.5, at.y * SKY * 1.5, at.z * SKY * 1.5);
+    }
+    return g;
+  }, [milky]);
+  return (
+    <mesh geometry={band} renderOrder={-3} frustumCulled={false}>
+      <meshBasicMaterial map={milky} side={THREE.DoubleSide} color={[1.7, 1.75, 2]} depthWrite={false} />
+    </mesh>
+  );
+}
+
 /** Every star a person can see without a telescope in a clear sky, in its true place. */
-function RealSky({ flight }: { flight: FlightRef }) {
+function RealSky({ flight, stop, onArrive }: { flight: FlightRef; stop: number; onArrive: (i: number) => void }) {
   const root = useRef<THREE.Group>(null);
   const dpr = useThree((s) => s.viewport.dpr);
-  const milky = useTexture('/textures/stars_milky_way.jpg');
-
   const turn = useMemo(() => {
     const c = centreOf('Ori'), right = norm(cross(c, [0, 0, 1])), up = cross(right, c);
     const here = new THREE.Matrix4().makeBasis(v3(...right), v3(...up), v3(...c).negate());
@@ -214,20 +238,6 @@ function RealSky({ flight }: { flight: FlightRef }) {
     g.setAttribute('aMag', new THREE.Float32BufferAttribute(STARS.map((s) => s.mag), 1));
     return g;
   }, []);
-
-  // The Milky Way photo-map is drawn along our galaxy, so it is turned to match the stars
-  const band = useMemo(() => {
-    milky.colorSpace = THREE.SRGBColorSpace;
-    const pole = v3(...eqVec(192.859, 27.128)), core = v3(...eqVec(266.405, -28.936)), side = pole.clone().cross(core);
-    const g = new THREE.SphereGeometry(1, 96, 48);
-    const p = g.attributes.position, uv = g.attributes.uv;
-    for (let i = 0; i < p.count; i++) {
-      const lon = (0.5 - uv.getX(i)) * Math.PI * 2, lat = (uv.getY(i) - 0.5) * Math.PI;
-      const at = core.clone().multiplyScalar(Math.cos(lat) * Math.cos(lon)).addScaledVector(side, Math.cos(lat) * Math.sin(lon)).addScaledVector(pole, Math.sin(lat));
-      p.setXYZ(i, at.x * SKY * 1.5, at.y * SKY * 1.5, at.z * SKY * 1.5);
-    }
-    return g;
-  }, [milky]);
 
   const starPaint = useMemo(() => new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uDpr: { value: 1 } },
@@ -260,19 +270,18 @@ function RealSky({ flight }: { flight: FlightRef }) {
 
   return (
     <group ref={root} quaternion={turn}>
-      <mesh geometry={band} renderOrder={-3} frustumCulled={false}>
-        <meshBasicMaterial map={milky} side={THREE.DoubleSide} color={[1.7, 1.75, 2]} depthWrite={false} />
-      </mesh>
+      <Suspense fallback={null}><MilkyWay /></Suspense>
       <points geometry={points} renderOrder={-2} frustumCulled={false}>
         <primitive object={starPaint} attach="material" />
       </points>
-      {FIGURES.map((id, i) => <Suspense key={id} fallback={null}><Figure id={id} order={i} flight={flight} /></Suspense>)}
+      {seenFar(stop, STARS_STOP) && FIGURES.map((id, i) => <Suspense key={id} fallback={null}><Figure id={id} order={i} flight={flight} onArrive={onArrive} /></Suspense>)}
     </group>
   );
 }
 
 /** Lines grow from star to star, then the drawing appears on the same stars. */
-function Figure({ id, order, flight }: { id: string; order: number; flight: FlightRef }) {
+function Figure({ id, order, flight, onArrive }: { id: string; order: number; flight: FlightRef; onArrive: (i: number) => void }) {
+  useEffect(() => { if (!order) onArrive(STARS_STOP); }, [order, onArrive]);
   const art = ART[id];
   const tex = useTexture(`/constellations-art/${art.file}`);
   const root = useRef<THREE.Group>(null);
@@ -400,8 +409,13 @@ function Pilot({ scroller, flight }: { scroller: RefObject<HTMLDivElement>; flig
   return null;
 }
 
+function Arrived({ stop, onArrive }: { stop: number; onArrive: (i: number) => void }) {
+  useEffect(() => onArrive(stop), [stop, onArrive]);
+  return null;
+}
+
 /** The solar system at the end. It is only built once somebody is on the way there. */
-function WholeSystem({ flight, onSelect }: { flight: FlightRef; onSelect: (info: OrbitariumInfo) => void }) {
+function WholeSystem({ flight, onArrive, onSelect }: { flight: FlightRef; onArrive: (i: number) => void; onSelect: (info: OrbitariumInfo) => void }) {
   const [near, setNear] = useState(false);
   const root = useRef<THREE.Group>(null);
   useFrame(() => {
@@ -415,18 +429,25 @@ function WholeSystem({ flight, onSelect }: { flight: FlightRef; onSelect: (info:
         <Suspense fallback={null}>
           <SunMesh onSelect={() => pick(ORBITARIUM_SUN)} />
           {ORBITARIUM_PLANETS.map((p) => <PlanetMesh key={p.name} p={p} speed={1} onSelect={pick} />)}
+          <Arrived stop={LAST_STOP} onArrive={onArrive} />
         </Suspense>
       )}
     </group>
   );
 }
 
-export default function SpaceFlight({ scroller, paused, onSelect }: {
+export default function SpaceFlight({ scroller, stop, onArrive, paused, onSelect }: {
   scroller: RefObject<HTMLDivElement>;
+  stop: number;
+  onArrive: (i: number) => void;
   paused: boolean;
   onSelect: (info: OrbitariumInfo) => void;
 }) {
   const flight = useRef<Flight>({ t: 0, sun: v3(0.05, 0.1, -1).normalize() });
+  // The furthest place reached. Wait for Earth first so nothing competes with it.
+  const [near, setNear] = useState(-1);
+  const arrive = useCallback((i: number) => { onArrive(i); setNear((n) => Math.max(n, 0)); }, [onArrive]);
+  useEffect(() => setNear((n) => (stop > 0 ? Math.max(n, stop) : n)), [stop]);
   return (
     <Canvas
       className="!absolute inset-0"
@@ -439,17 +460,17 @@ export default function SpaceFlight({ scroller, paused, onSelect }: {
       onCreated={({ gl }) => gl.setClearColor('#000')}
     >
       <Pilot scroller={scroller} flight={flight} />
-      <Suspense fallback={null}><RealSky flight={flight} /></Suspense>
+      <Suspense fallback={null}><RealSky flight={flight} stop={near} onArrive={arrive} /></Suspense>
       <Sunrise flight={flight} />
       <Dust />
       <Suspense fallback={null}>
-        <World stop={0} flight={flight} map="earth_daymap" lean={-0.41} start={62} spin={0.012} air="#6cb2ff" extra={{ kind: 1, night: 'earth_nightmap', clouds: 'earth_clouds' }} />
+        <World stop={0} flight={flight} onArrive={arrive} map="earth_daymap" lean={-0.41} start={62} spin={0.012} air="#6cb2ff" extra={{ kind: 1, night: 'earth_nightmap', clouds: 'earth_clouds' }} />
       </Suspense>
-      <Suspense fallback={null}><World stop={1} flight={flight} map="moon" start={0} spin={0.01} bump={0.02} /></Suspense>
-      <Suspense fallback={null}><World stop={2} flight={flight} map="mars" lean={-0.44} start={-90} spin={0.02} bump={0.012} air="#ff9a66" /></Suspense>
-      <Suspense fallback={null}><World stop={3} flight={flight} map="jupiter" lean={-0.05} start={-60} spin={0.05} /></Suspense>
-      <Suspense fallback={null}><World stop={4} flight={flight} map="saturn" lean={-0.42} spin={0.04} extra={{ kind: 2, ring: 'saturn_ring_alpha' }} /></Suspense>
-      <WholeSystem flight={flight} onSelect={onSelect} />
+      {seenFar(near, 1) && <Suspense fallback={null}><World stop={1} flight={flight} onArrive={arrive} map="moon" start={0} spin={0.01} bump={0.02} /></Suspense>}
+      {seenFar(near, 2) && <Suspense fallback={null}><World stop={2} flight={flight} onArrive={arrive} map="mars" lean={-0.44} start={-90} spin={0.02} bump={0.012} air="#ff9a66" /></Suspense>}
+      {seenFar(near, 3) && <Suspense fallback={null}><World stop={3} flight={flight} onArrive={arrive} map="jupiter" lean={-0.05} start={-60} spin={0.05} /></Suspense>}
+      {seenFar(near, 4) && <Suspense fallback={null}><World stop={4} flight={flight} onArrive={arrive} map="saturn" lean={-0.42} spin={0.04} extra={{ kind: 2, ring: 'saturn_ring_alpha' }} /></Suspense>}
+      <WholeSystem flight={flight} onArrive={arrive} onSelect={onSelect} />
     </Canvas>
   );
 }

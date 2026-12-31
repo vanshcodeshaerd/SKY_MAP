@@ -1,6 +1,6 @@
 import { CELESTIAL_BODY_LIST } from '../types/astronomy';
 import { useMissionProgressContext } from '../hooks/useMissionProgress';
-import { getPlanetThumbnail } from '../services/planetTextures';
+import { getPlanetThumbnail } from '../services/planetPictures';
 import { finishedQuizzes, joinedPictures } from '../services/skyGames';
 import { PICTURES } from '../data/starPictures';
 import { ART } from '../services/starSky';

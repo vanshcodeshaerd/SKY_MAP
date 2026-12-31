@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { DeviceOrientationState } from '../types/astronomy';
-import { pushAttitudeSample } from '../services/deviceAttitude';
+import { attitudeOf, deviceRotation, phoneAttitude } from '../services/deviceAttitude';
 
 export interface EnuOrientationState extends DeviceOrientationState {
   compassHeading: number | null; // 0 to 360 clockwise from North
@@ -23,8 +23,8 @@ export function useDeviceOrientation() {
   });
 
   const [needsPermission, setNeedsPermission] = useState<boolean>(false);
-  const usingAbsoluteRef = useRef<boolean>(false);
-  const compassBiasRef = useRef(0);
+  const lastRelativeRef = useRef(-Infinity);
+  const lastStateRef = useRef(-Infinity);
 
   useEffect(() => {
     // Check if iOS 13+ permission is required
@@ -64,88 +64,54 @@ export function useDeviceOrientation() {
   useEffect(() => {
     if (!orientation.permissionGranted && needsPermission) return;
 
-    // Process orientation events using exact W3C Earth frame matrix projection
-    const processOrientation = (event: DeviceOrientationEvent, isAbsoluteEvent: boolean) => {
-      const alpha = event.alpha !== null ? event.alpha : 0;
-      const beta = event.beta !== null ? event.beta : 90;
-      const gamma = event.gamma !== null ? event.gamma : 0;
+    const screenAngle = () =>
+      typeof window.screen?.orientation?.angle === 'number'
+        ? window.screen.orientation.angle
+        : Number((window as any).orientation) || 0;
 
-      const webkitHeading = (event as any).webkitCompassHeading;
-      const webkitAccuracy = (event as any).webkitCompassAccuracy;
-
-      const deg2rad = Math.PI / 180;
-      const a = alpha * deg2rad;
-      const b = beta * deg2rad;
-      const g = gamma * deg2rad;
-
-      const cA = Math.cos(a), sA = Math.sin(a);
-      const cB = Math.cos(b), sB = Math.sin(b);
-      const cG = Math.cos(g), sG = Math.sin(g);
-
-      // Camera optical axis (out the back of the device: -z_device) in Earth coordinates (ENU):
-      const Fx = -(cA * sG + sA * sB * cG); // East component
-      const Fy = -(sA * sG - cA * sB * cG); // North component
-      // Up (Zenith) component: +1 when pointed at Zenith (b=180), 0 at horizon (b=90), -1 at nadir (b=0)
-      const Fz = -(cB * cG);
-
-      // Compute Elevation Pitch: +90° = Zenith, 0° = Horizon, -90° = Nadir
-      const pitchDeg = (Math.asin(Math.max(-1, Math.min(1, Fz))) * 180) / Math.PI;
-
-      // Optical-axis azimuth. Compass (webkit) only nudges yaw near the horizon so looking up stays stable.
-      let opticalHeading = ((Math.atan2(Fx, Fy) * 180) / Math.PI + 360) % 360;
-      const usedWebkitHeading =
-        typeof webkitHeading === 'number' && !isNaN(webkitHeading) && webkitHeading >= 0;
-
-      if (!usedWebkitHeading) {
-        let screenAngle = 0;
-        if (typeof window !== 'undefined') {
-          if (
-            window.screen?.orientation &&
-            typeof window.screen.orientation.angle === 'number'
-          ) {
-            screenAngle = window.screen.orientation.angle;
-          } else if (typeof (window as any).orientation === 'number') {
-            screenAngle = (window as any).orientation;
-          }
-        }
-        opticalHeading = (opticalHeading + screenAngle + 360) % 360;
-      } else if (Math.abs(pitchDeg) < 52) {
-        let err = webkitHeading - opticalHeading - compassBiasRef.current;
-        while (err < -180) err += 360;
-        while (err > 180) err -= 360;
-        compassBiasRef.current += 0.14 * err;
-      }
-
-      const effectiveCompassHeading = (opticalHeading + compassBiasRef.current + 360) % 360;
-      const roll = Math.abs(pitchDeg) > 78 ? 0 : gamma;
-      const smoothed = pushAttitudeSample({
-        heading: effectiveCompassHeading,
-        pitch: pitchDeg,
-        roll,
-        timestamp: performance.now(),
-      });
-
+    // The scanner reads phoneAttitude on every frame. React only needs to hear about it now and then.
+    const publish = (event: DeviceOrientationEvent, absolute: boolean, now: number) => {
+      if (now - lastStateRef.current < 120) return;
+      const steady = phoneAttitude.at(now);
+      if (!steady) return;
+      lastStateRef.current = now;
       setOrientation((prev) => ({
         ...prev,
         alpha: event.alpha !== null ? Number(event.alpha.toFixed(2)) : null,
         beta: event.beta !== null ? Number(event.beta.toFixed(2)) : null,
         gamma: event.gamma !== null ? Number(event.gamma.toFixed(2)) : null,
-        compassHeading: Number(smoothed.heading.toFixed(2)),
-        cameraPitch: Number(smoothed.pitch.toFixed(2)),
-        cameraRoll: Number(smoothed.roll.toFixed(2)),
-        absolute: isAbsoluteEvent || event.absolute || usedWebkitHeading,
-        compassAccuracy: webkitAccuracy,
+        compassHeading: Number(steady.heading.toFixed(2)),
+        cameraPitch: Number(steady.pitch.toFixed(2)),
+        cameraRoll: Number(steady.roll.toFixed(2)),
+        absolute,
+        compassAccuracy: (event as any).webkitCompassAccuracy,
       }));
     };
 
+    // Computers send one empty event; treating it as a real direction would lock the view.
+    const isEmpty = (event: DeviceOrientationEvent) => event.beta === null || event.gamma === null;
+
+    // Android: gyroscope and compass mixed. Used for north, and for movement only if nothing steadier arrives.
     const handleAbsoluteOrientation = (event: DeviceOrientationEvent) => {
-      usingAbsoluteRef.current = true;
-      processOrientation(event, true);
+      if (isEmpty(event)) return;
+      const now = performance.now();
+      const q = deviceRotation(event.alpha ?? 0, event.beta!, event.gamma!, screenAngle());
+      if (now - lastRelativeRef.current > 500) phoneAttitude.motion(q, now);
+      phoneAttitude.compass(attitudeOf(q).heading, now);
+      publish(event, true, now);
     };
 
+    // Gyroscope movement. On iPhone the same event also carries the compass heading.
     const handleStandardOrientation = (event: DeviceOrientationEvent) => {
-      if (usingAbsoluteRef.current) return;
-      processOrientation(event, false);
+      if (isEmpty(event)) return;
+      const now = performance.now();
+      lastRelativeRef.current = now;
+      phoneAttitude.motion(deviceRotation(event.alpha ?? 0, event.beta!, event.gamma!, screenAngle()), now);
+      const heading = (event as any).webkitCompassHeading;
+      const accuracy = (event as any).webkitCompassAccuracy;
+      const hasCompass = typeof heading === 'number' && heading >= 0 && !(accuracy < 0);
+      if (hasCompass) phoneAttitude.compass(heading, now);
+      publish(event, event.absolute || hasCompass, now);
     };
 
     if (typeof window !== 'undefined') {

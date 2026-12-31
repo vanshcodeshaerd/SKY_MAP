@@ -1,7 +1,7 @@
 import { CelestialBodyId, CELESTIAL_BODY_LIST } from '../types/astronomy';
 import { CelestialCoordinates } from '../types/astronomy';
 import { directionWord } from '../services/skyWords';
-import { getPlanetThumbnail } from '../services/planetTextures';
+import { getPlanetThumbnail } from '../services/planetPictures';
 
 interface CelestialBodySelectorProps {
   selectedBody: CelestialBodyId;

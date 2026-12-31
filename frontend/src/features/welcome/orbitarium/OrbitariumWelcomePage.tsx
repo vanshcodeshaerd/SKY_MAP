@@ -1,11 +1,12 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Rocket, ScanLine, Telescope, X } from 'lucide-react';
 import type { CelestialBodyId, GeodeticLocation } from '../../../types/astronomy';
-import { PlanetDiscoveryModal } from '../../ar-view/PlanetDiscoveryModal';
+import { OrbitLoader } from '../../../components/PageLoading';
 import { AboveYou } from './AboveYou';
 import type { OrbitariumInfo } from './planets';
 
 const SpaceFlight = lazy(() => import('./SpaceFlight'));
+const PlanetDiscoveryModal = lazy(() => import('../../ar-view/PlanetDiscoveryModal').then((m) => ({ default: m.PlanetDiscoveryModal })));
 
 interface OrbitariumWelcomePageProps {
   onNavigate: (tab: 'dashboard' | 'sky3d' | 'ar' | 'cvlab') => void;
@@ -25,15 +26,17 @@ const STOPS: { name: string; body?: CelestialBodyId; title: string; text: string
   { name: 'The stars', title: 'Join the dots and a hunter appears', text: 'These are real stars in their real places. People have seen Orion here for thousands of years. In the sky scanner, you draw the lines yourself.' },
   { name: 'The solar system', title: 'Which world will you find first?', text: 'Tap any planet to meet it. Sizes and distances are squeezed to fit the screen.' },
 ];
+const placeName = (i: number) => STOPS[i].name.replace(/^The/, 'the');
 const STARS_AT = 5;
 const LAST = STOPS.length - 1;
 
 const STILLS = ['/worlds/earth.webp', '/worlds/moon.webp', '/worlds/mars.webp', '/worlds/jupiter.webp', '/worlds/saturn.webp', '/constellations-art/orion.png', '/worlds/sun.webp'];
 
 /** If 3D cannot start on a device, the page still works with a still picture. */
-class Still extends Component<{ children: ReactNode; stop: number }, { broken: boolean }> {
+class Still extends Component<{ children: ReactNode; stop: number; onBroken: () => void }, { broken: boolean }> {
   state = { broken: false };
   static getDerivedStateFromError() { return { broken: true }; }
+  componentDidCatch() { this.props.onBroken(); }
   render() {
     return this.state.broken ? <img src={STILLS[this.props.stop]} alt="" className="absolute right-0 top-0 w-full sm:w-1/2 h-1/2 sm:h-full object-contain opacity-80" /> : this.props.children;
   }
@@ -43,6 +46,9 @@ export function OrbitariumWelcomePage({ onNavigate, onOpenBodyInAr, onOpenMissio
   const scroller = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState(0);
   const [selected, setSelected] = useState<OrbitariumInfo | null>(null);
+  const [arrived, setArrived] = useState<number[]>([]);
+  const [broken, setBroken] = useState(false);
+  const onArrive = useCallback((i: number) => setArrived((a) => (a.includes(i) ? a : [...a, i])), []);
   const [closeUp, setCloseUp] = useState<CelestialBodyId | 'Earth' | null>(null);
 
   useEffect(() => { if (stop !== LAST) setSelected(null); }, [stop]);
@@ -64,11 +70,16 @@ export function OrbitariumWelcomePage({ onNavigate, onOpenBodyInAr, onOpenMissio
   return (
     <>
       <div className="orbitarium-root relative h-[100dvh] w-full overflow-hidden bg-black text-orbit-foreground font-welcome-body">
-        <Still stop={stop}>
+        <Still stop={stop} onBroken={() => setBroken(true)}>
           <Suspense fallback={null}>
-            <SpaceFlight scroller={scroller} paused={closeUp !== null} onSelect={setSelected} />
+            <SpaceFlight scroller={scroller} stop={stop} onArrive={onArrive} paused={closeUp !== null} onSelect={setSelected} />
           </Suspense>
         </Still>
+        {!broken && !arrived.includes(stop) && (
+          <div className="page-loading absolute pointer-events-none left-1/2 top-[24%] sm:left-[70%] sm:top-1/2 -translate-x-1/2 -translate-y-1/2">
+            <OrbitLoader world={STILLS[stop].match(/worlds\/(\w+)/)?.[1] ?? 'moon'}><p className="text-sm">{stop === LAST ? 'Gathering the planets' : `Flying to ${placeName(stop)}`}</p></OrbitLoader>
+          </div>
+        )}
         <div className="absolute inset-0 pointer-events-none bg-gradient-to-t from-black/90 via-black/20 via-55% to-transparent sm:bg-gradient-to-r sm:from-black/75 sm:via-black/20 sm:to-transparent" />
 
         <div ref={scroller} onScroll={(e) => setStop(Math.min(LAST, Math.round(e.currentTarget.scrollTop / Math.max(1, e.currentTarget.clientHeight))))} tabIndex={0} aria-label="A flight from Earth to the edge of the solar system. Scroll to travel." className="absolute inset-0 overflow-y-auto overscroll-contain snap-y snap-mandatory scrollbar-none outline-none">
@@ -121,12 +132,12 @@ export function OrbitariumWelcomePage({ onNavigate, onOpenBodyInAr, onOpenMissio
 
         {stop < LAST && (
           <button type="button" onClick={() => flyTo(stop + 1)} className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 min-h-[44px] px-4 flex items-center gap-2 text-sm text-slate-200 hover:text-white whitespace-nowrap">
-            Fly to {STOPS[stop + 1].name.replace(/^The/, 'the')}<ChevronDown className="w-4 h-4" />
+            Fly to {placeName(stop + 1)}<ChevronDown className="w-4 h-4" />
           </button>
         )}
       </div>
 
-      {closeUp && <PlanetDiscoveryModal bodyId={closeUp} onClose={() => setCloseUp(null)} closeLabel="Back to the flight" />}
+      {closeUp && <Suspense fallback={<div className="fixed inset-0 z-[90] grid place-items-center bg-black/80"><OrbitLoader world={closeUp.toLowerCase()} /></div>}><PlanetDiscoveryModal bodyId={closeUp} onClose={() => setCloseUp(null)} closeLabel="Back to the flight" /></Suspense>}
     </>
   );
 }

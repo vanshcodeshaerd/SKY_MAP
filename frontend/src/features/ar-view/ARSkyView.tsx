@@ -30,7 +30,7 @@ import { STARS, centreOf, skyTurner, type Vec } from '../../services/starSky';
 import { PICTURES } from '../../data/starPictures';
 import { huntTargets, saveHuntFind, savePicture } from '../../services/skyGames';
 import { localDateKey } from '../../services/dailyChallenge';
-import { getPlanetThumbnail } from '../../services/planetTextures';
+import { getPlanetThumbnail } from '../../services/planetPictures';
 import { CelestialBodySelector } from '../../components/CelestialBodySelector';
 import {
   buildSubHorizonCatalog,
@@ -43,6 +43,7 @@ import { PlanetDiscoveryModal } from './PlanetDiscoveryModal';
 import { ArSkyScene, bodyRadius, type SkyAttitude } from './ArSkyScene';
 import { StarPictureGame, pictureFov } from './StarPictureGame';
 import { PlanetHunt } from './PlanetHunt';
+import { phoneAttitude } from '../../services/deviceAttitude';
 import { useMissionProgressContext } from '../../hooks/useMissionProgress';
 import * as THREE from 'three';
 
@@ -333,13 +334,10 @@ export function ARSkyView({
       const targetGamma =
         orientation.cameraRoll !== undefined && orientation.cameraRoll !== null ? orientation.cameraRoll! : manualRoll;
 
-      // Attitude already smoothed in useDeviceOrientation — avoid double-filter (stars vs planets drift).
-      if (hasSensor) {
-        smoothedAnglesRef.current.heading = (targetAlpha + 360) % 360;
-        smoothedAnglesRef.current.pitch = targetBeta;
-        const dRoll = targetGamma - smoothedAnglesRef.current.roll;
-        const rollFactor = Math.abs(dRoll) > 6 ? 0.45 : 0.12;
-        smoothedAnglesRef.current.roll += dRoll * rollFactor;
+      // Steadied by phoneAttitude for this exact frame, so it is used as it is.
+      const steady = hasSensor ? phoneAttitude.at(performance.now()) : null;
+      if (steady) {
+        smoothedAnglesRef.current = steady;
       } else {
         const dHeading = ((targetAlpha - smoothedAnglesRef.current.heading + 540) % 360) - 180;
         const dPitch = targetBeta - smoothedAnglesRef.current.pitch;
@@ -530,6 +528,14 @@ export function ARSkyView({
       openedRef.current = false;
     };
   }, []);
+
+  // The phone's own direction takes over: drop any turn made before motion was on, or the horizon sits wrong.
+  useEffect(() => {
+    if (!hasSensor) return;
+    cancelAnimationFrame(aimFrameRef.current);
+    setQuickAzimuthNudge(0);
+    setQuickAltitudeNudge(0);
+  }, [hasSensor]);
 
   // No camera (or not allowed): show the sky map straight away instead of an empty screen.
   useEffect(() => {

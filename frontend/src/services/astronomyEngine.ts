@@ -17,7 +17,7 @@ import {
   CELESTIAL_BODY_LIST,
 } from '../types/astronomy';
 import { azAltToEnuVector, enuToAzAlt } from './coordinateTransforms';
-import * as THREE from 'three';
+import * as THREE from '../lib/vec';
 
 // AU to Kilometers constant
 const KM_PER_AU = 149597870.7;

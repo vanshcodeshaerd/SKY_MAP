@@ -1,23 +1,18 @@
-import { lazy, Suspense, useState, useEffect, useCallback } from 'react';
+import { Suspense, useState, useEffect, useCallback } from 'react';
 import { Navbar } from './components/Navbar';
-import { MobileBottomNav } from './components/MobileBottomNav';
 import { SafetyBanner } from './components/SafetyBanner';
 import { CalibrationDrawer } from './components/CalibrationDrawer';
 import { MissionCompleteToast } from './components/MissionCompleteToast';
 import { XpGainToast } from './components/XpGainToast';
-import { MissionHub } from './components/MissionHub';
+import { OrbitLoader, PageBoundary, PageLoading } from './components/PageLoading';
 import { WelcomeView } from './features/welcome/WelcomeView';
-import { SolarDashboard } from './features/dashboard/SolarDashboard';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useDeviceOrientation } from './hooks/useDeviceOrientation';
 import { MissionProgressProvider, useMissionProgressContext } from './hooks/useMissionProgress';
 import { GeodeticLocation, ManualCalibration, CelestialBodyId } from './types/astronomy';
 import { fetchMagneticDeclination, probeServerHealth, type ServerHealthState } from './services/api';
 
-// The heavy 3D pages load when first opened, which keeps the first visit quick on a phone
-const ThreeSkyExplorer = lazy(() => import('./features/sky-explorer/ThreeSkyExplorer').then((m) => ({ default: m.ThreeSkyExplorer })));
-const ARSkyView = lazy(() => import('./features/ar-view/ARSkyView').then((m) => ({ default: m.ARSkyView })));
-const CVLab = lazy(() => import('./features/cv-lab/CVLab').then((m) => ({ default: m.CVLab })));
+import { ARSkyView, CVLab, MissionHub, MobileBottomNav, SolarDashboard, ThreeSkyExplorer, fetchPagesAhead } from './pages';
 
 type TabId = 'welcome' | 'dashboard' | 'sky3d' | 'ar' | 'cvlab';
 
@@ -147,6 +142,11 @@ function AppMain({
   }, [isLiveGps, location.latitude, location.longitude]);
 
   useEffect(() => {
+    const t = window.setTimeout(fetchPagesAhead, 6000);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
     if (activeTab === 'sky3d') markVisitedSky3d();
   }, [activeTab, markVisitedSky3d]);
 
@@ -189,7 +189,8 @@ function AppMain({
         </main>
       ) : (
         <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6">
-          <Suspense fallback={<p className="py-24 text-center text-slate-300">Opening the sky</p>}>
+          <PageBoundary key={activeTab}>
+          <Suspense fallback={<PageLoading page={activeTab} />}>
           {activeTab === 'dashboard' && (
             <SolarDashboard
               location={location}
@@ -254,6 +255,7 @@ function AppMain({
             />
           )}
           </Suspense>
+          </PageBoundary>
         </main>
       )}
 
@@ -275,7 +277,9 @@ function AppMain({
       />
 
       {missionsOpen && (
-        <MissionHub onClose={() => setMissionsOpen(false)} onNavigate={setActiveTab} onFindInSky={findInSky} />
+        <Suspense fallback={<div className="fixed inset-0 z-[90] grid place-items-center bg-black/80"><OrbitLoader world="mars"><p>Opening your missions</p></OrbitLoader></div>}>
+          <MissionHub onClose={() => setMissionsOpen(false)} onNavigate={setActiveTab} onFindInSky={findInSky} />
+        </Suspense>
       )}
 
       {activeTab !== 'welcome' && (
@@ -296,7 +300,7 @@ function AppMain({
 
       {/* Mobile Bottom Navigation Dock (shown on dashboard, 3D, AR, and CV lab) */}
       {activeTab !== 'welcome' && (
-        <MobileBottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+        <Suspense fallback={null}><MobileBottomNav activeTab={activeTab} setActiveTab={setActiveTab} /></Suspense>
       )}
     </div>
   );

@@ -3,7 +3,7 @@
  * Adheres strictly to the ENU (East-North-Up) world frame and Three.js camera conventions.
  */
 
-import * as THREE from 'three';
+import * as THREE from '../lib/vec';
 
 /**
  * Converts topocentric Azimuth and Altitude (in degrees) to an East-North-Up (ENU) unit direction vector.

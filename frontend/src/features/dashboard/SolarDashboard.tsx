@@ -17,7 +17,7 @@ import { fetchServerSolarPosition } from '../../services/api';
 import { useMissionProgressContext } from '../../hooks/useMissionProgress';
 import { CelestialBodySelector } from '../../components/CelestialBodySelector';
 import { CelestialEventsCard } from '../../components/CelestialEventsCard';
-import { getPlanetThumbnail } from '../../services/planetTextures';
+import { getPlanetThumbnail } from '../../services/planetPictures';
 import { clock, directionWord, distanceWords, heightWord, kmFor, lightTime, nextTimes, seeing, type NextTimes } from '../../services/skyWords';
 import { worldById } from '../../data/worlds';
 import { PlanetDiscoveryModal } from '../ar-view/PlanetDiscoveryModal';

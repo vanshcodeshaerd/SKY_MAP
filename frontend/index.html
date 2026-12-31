@@ -10,10 +10,25 @@
     <title>SkyMap AR — Interactive Astronomy & 3D Celestial Map</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&display=swap"></noscript>
+    <style>
+      /* Shown from the first moment, before any script has arrived */
+      html, body { background: #000; margin: 0; }
+      .boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1.5rem; color: #f4efe6; font: 600 1.05rem/1.4 Inter, system-ui, sans-serif; }
+      .orbit-loader { position: relative; width: 6rem; height: 6rem; }
+      .orbit-loader img { position: absolute; inset: 1.25rem; width: 3.5rem; height: 3.5rem; object-fit: contain; }
+      .orbit-loader::before { content: ''; position: absolute; inset: 0; border: 2px solid rgb(255 255 255 / .16); border-radius: 50%; }
+      .orbit-loader i { position: absolute; inset: 0; animation: orbit-turn 2.2s linear infinite; }
+      .orbit-loader i::before { content: ''; position: absolute; top: -.32rem; left: 50%; width: .7rem; height: .7rem; margin-left: -.35rem; border-radius: 50%; background: #f5b05b; }
+      @keyframes orbit-turn { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .orbit-loader i { animation-duration: 12s; } }
+    </style>
   </head>
   <body class="bg-orbit-background text-orbit-foreground antialiased selection:bg-orbit-primary/30 selection:text-orbit-foreground">
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" role="status"><span class="orbit-loader" aria-hidden="true"><img src="/worlds/earth.webp" alt=""><i></i></span>Opening SkyMap AR</div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -196,7 +196,7 @@ export function SunMesh({ onSelect }: { onSelect: () => void }) {
 }
 
 function Stars() {
-  const tex = useTex('/textures/stars_milky_way.jpg');
+  const tex = useTex('/textures/stars_milky_way.webp');
   return (
     <mesh>
       <sphereGeometry args={[400, 64, 64]} />

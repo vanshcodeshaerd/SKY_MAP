@@ -1,7 +1,7 @@
 import { CheckCircle2, ScanLine } from 'lucide-react';
 import { useMissionProgressContext } from '../hooks/useMissionProgress';
 import type { CelestialBodyId } from '../types/astronomy';
-import { getPlanetThumbnail } from '../services/planetTextures';
+import { getPlanetThumbnail } from '../services/planetPictures';
 
 interface DailyChallengeCardProps {
   onStartChallenge: (bodyId: CelestialBodyId) => void;

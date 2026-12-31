@@ -3,7 +3,7 @@
  * Vectors and CelestialCoordinates always share the same ephemeris source.
  */
 
-import * as THREE from 'three';
+import * as THREE from '../lib/vec';
 import {
   GeodeticLocation,
   CelestialBodyId,
