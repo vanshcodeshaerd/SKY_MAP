@@ -1,455 +1,281 @@
-import { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import {
-  X,
-  Layers,
-  Sparkles,
-  Clock,
-  ArrowRight,
-  Zap,
-  Globe,
-  Radio,
-} from 'lucide-react';
-import { CelestialBodyId, CelestialCoordinates, CELESTIAL_BODIES } from '../../types/astronomy';
-import {
-  getPlanetTexture,
-  getPlanetBumpMap,
-  getSaturnRingTexture,
-  loadSolarSystemScopeTexture,
-} from '../../services/planetTextures';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Check, Globe, X } from 'lucide-react';
+import { CELESTIAL_BODIES, type CelestialBodyId, type CelestialBodyInfo, type CelestialCoordinates } from '../../types/astronomy';
+import { LEVELS, worldById, type Level } from '../../data/worlds';
+import { MISSIONS, UNKNOWN, agencyNames, factUrl } from '../../data/spaceMissions';
+import { distanceWords, kmFor, lightTime } from '../../services/skyWords';
+import { readingLevel, saveQuiz, saveReadingLevel } from '../../services/skyGames';
+import { useMissionProgressContext } from '../../hooks/useMissionProgress';
+
+const PlanetGlobe = lazy(() => import('./PlanetGlobe'));
 
 interface PlanetDiscoveryModalProps {
-  bodyId: CelestialBodyId;
+  bodyId: CelestialBodyId | 'Earth';
   coordinates?: CelestialCoordinates;
   onClose: () => void;
   onNavigateTo3DExplorer?: (bodyId: CelestialBodyId) => void;
+  closeLabel?: string;
 }
 
-export function PlanetDiscoveryModal({
-  bodyId,
-  coordinates,
-  onClose,
-  onNavigateTo3DExplorer,
-}: PlanetDiscoveryModalProps) {
-  const mountRef = useRef<HTMLDivElement | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'geology' | 'facts'>('overview');
-  const body = CELESTIAL_BODIES[bodyId] || CELESTIAL_BODIES.Sun;
+const TABS = [
+  { id: 'meet', label: 'Explore' },
+  { id: 'inside', label: 'Inside' },
+  { id: 'missions', label: 'Missions' },
+  { id: 'quiz', label: 'Quiz' },
+] as const;
+type Tab = (typeof TABS)[number]['id'];
 
-  // Real-time distance and light travel time calculation
-  const distanceAu = coordinates?.distanceAu ?? (bodyId === 'Sun' ? 1.0 : 1.5);
-  const distanceKm =
-    coordinates?.distanceKm ??
-    (bodyId === 'Moon' ? 384400 : Math.round(distanceAu * 149597870.7));
+/** Earth is not a target in the sky, but it still deserves a page. */
+const EARTH = {
+  id: 'Earth',
+  name: 'Earth',
+  category: 'terrestrial',
+  composition: {
+    core: 'A solid ball of iron and nickel, with liquid metal flowing around it. That flow makes our magnetic field.',
+    mantle: 'Hot rock about 2,900 km thick. It is mostly solid, but it creeps along very slowly.',
+    crust: 'A thin shell of cool rock, broken into moving plates. It is about 5 to 70 km thick.',
+    atmosphere: 'About 78% nitrogen and 21% oxygen, with a little argon, water vapour and carbon dioxide.',
+  },
+};
 
-  // Light travel time in seconds: t = d / c
-  const lightTimeSec = distanceKm / 299792.458;
-  const lightTimeFormatted =
-    lightTimeSec < 60
-      ? `${lightTimeSec.toFixed(1)} seconds`
-      : `${(lightTimeSec / 60).toFixed(1)} minutes`;
+export function PlanetDiscoveryModal({ bodyId, coordinates, onClose, onNavigateTo3DExplorer, closeLabel = 'Back to the sky' }: PlanetDiscoveryModalProps) {
+  const body = bodyId === 'Earth' ? EARTH : CELESTIAL_BODIES[bodyId];
+  const world = worldById(body.id.toLowerCase())!;
+  const [tab, setTab] = useState<Tab>('meet');
+  const [spot, setSpot] = useState<number | null>(null);
+  const [underClouds, setUnderClouds] = useState(false);
+  const [level, setLevel] = useState<Level>(readingLevel);
+  const box = useRef<HTMLDivElement>(null);
 
-  // Interactive 3D Planet Preview with Three.js
   useEffect(() => {
-    const mount = mountRef.current;
-    if (!mount) return;
-
-    const width = mount.clientWidth || 320;
-    const height = mount.clientHeight || 240;
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-    camera.position.set(0, 0, 5.2);
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    mount.appendChild(renderer.domElement);
-
-    // Lights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
-    scene.add(ambientLight);
-
-    const dirLight = new THREE.DirectionalLight(0xfff8e7, 2.2);
-    dirLight.position.set(5, 3, 5);
-    scene.add(dirLight);
-
-    // Back rim light for cinematic silhouette
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.8);
-    rimLight.position.set(-5, -2, -3);
-    scene.add(rimLight);
-
-    // Planet Mesh
-    const isSun = body.id === 'Sun';
-    const radius = 1.65;
-    const geo = new THREE.SphereGeometry(radius, 64, 64);
-    const texture = getPlanetTexture(body.id);
-    const bumpMap = getPlanetBumpMap(body.id);
-
-    const mat = new THREE.MeshStandardMaterial({
-      map: texture,
-      bumpMap: isSun ? undefined : bumpMap,
-      bumpScale: body.id === 'Moon' || body.id === 'Mercury' ? 0.25 : (body.id === 'Mars' ? 0.2 : 0.06),
-      roughness: isSun ? 0.2 : (body.id === 'Moon' || body.id === 'Mercury' ? 0.85 : 0.55),
-      metalness: 0.05,
-      emissive: isSun ? new THREE.Color(0xf59e0b) : new THREE.Color(0x000000),
-      emissiveIntensity: isSun ? 0.9 : 0,
-    });
-
-    // Seamlessly upgrade with 2K Solar System Scope texture
-    loadSolarSystemScopeTexture(body.id, (realTex) => {
-      mat.map = realTex;
-      mat.needsUpdate = true;
-    });
-
-    const mesh = new THREE.Mesh(geo, mat);
-
-    // Scientifically authentic axial tilt
-    if (body.axialTiltDeg !== undefined) {
-      mesh.rotation.z = THREE.MathUtils.degToRad(body.axialTiltDeg);
-    }
-    scene.add(mesh);
-
-    // Saturn Cassini Rings
-    if (body.hasRings) {
-      const ringGeo = new THREE.RingGeometry(radius * 1.35, radius * 2.45, 64);
-      ringGeo.rotateX(Math.PI / 2.7);
-      const ringTexture = getSaturnRingTexture();
-      const ringMat = new THREE.MeshBasicMaterial({
-        map: ringTexture,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.92,
-      });
-      loadSolarSystemScopeTexture('SaturnRing', (ringTex) => {
-        ringMat.map = ringTex;
-        ringMat.needsUpdate = true;
-      });
-      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-      mesh.add(ringMesh);
-    }
-
-    // Atmospheric Glow Shell
-    if (['Venus', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'].includes(body.id)) {
-      const atmoGeo = new THREE.SphereGeometry(radius * 1.05, 32, 32);
-      const atmoColor =
-        body.id === 'Mars'
-          ? 0xef4444
-          : body.id === 'Venus'
-          ? 0xfef08a
-          : body.id === 'Uranus'
-          ? 0x38bdf8
-          : body.id === 'Neptune'
-          ? 0x3b82f6
-          : 0xf59e0b;
-      const atmoMat = new THREE.MeshBasicMaterial({
-        color: atmoColor,
-        transparent: true,
-        opacity: 0.2,
-        side: THREE.BackSide,
-      });
-      const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
-      mesh.add(atmoMesh);
-    }
-
-    // Touch/Pointer Drag Interaction for 360 Inspection
-    let isDragging = false;
-    let prevX = 0;
-    let prevY = 0;
-
-    const handlePointerDown = (e: PointerEvent) => {
-      isDragging = true;
-      prevX = e.clientX;
-      prevY = e.clientY;
-    };
-
-    const handlePointerMove = (e: PointerEvent) => {
-      if (!isDragging) return;
-      const dx = e.clientX - prevX;
-      const dy = e.clientY - prevY;
-      prevX = e.clientX;
-      prevY = e.clientY;
-
-      mesh.rotateY(dx * 0.01);
-      mesh.rotation.x += dy * 0.005;
-    };
-
-    const handlePointerUp = () => {
-      isDragging = false;
-    };
-
-    const domEl = renderer.domElement;
-    domEl.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-
-    // Render loop
-    let animId: number;
-    const animate = () => {
-      animId = requestAnimationFrame(animate);
-      if (!isDragging) {
-        mesh.rotateY(0.004);
-      }
-      renderer.render(scene, camera);
-    };
-    animate();
-
+    const before = document.activeElement as HTMLElement | null;
+    box.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
     return () => {
-      cancelAnimationFrame(animId);
-      domEl.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      if (mount.contains(renderer.domElement)) {
-        mount.removeChild(renderer.domElement);
-      }
-      geo.dispose();
-      mat.dispose();
-      renderer.dispose();
+      window.removeEventListener('keydown', onKey);
+      before?.focus?.();
     };
-  }, [body]);
+  }, []);
+
+  const place = spot === null ? null : world.spots[spot];
+  const pick = (next: Tab) => {
+    setTab(next);
+    setSpot(null);
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#06080d]/80 backdrop-blur-sm animate-fade-in select-none">
-      <div className="relative w-full max-w-lg bg-orbit-background border border-orbit-border rounded-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header Bar */}
-        <div className="flex items-center justify-between p-3.5 border-b border-orbit-border bg-orbit-card">
-          <div className="flex items-center gap-2.5">
-            <span className="text-xl select-none">{body.symbol}</span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-100">{body.name}</h3>
-                <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/30 uppercase">
-                  Target Locked
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">{body.scientificInfo.type}</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-orbit-elevated transition"
-            title="Close Pop-Up and Resume AR Scan"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-4 bg-black/75 cursor-default pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
+      <div
+        ref={box}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={world.name}
+        className="relative w-full max-w-5xl h-[94dvh] sm:h-[min(88dvh,720px)] bg-[#0a0f1a] sm:rounded-lg border border-slate-700 overflow-hidden flex flex-col md:flex-row outline-none"
+        style={{ touchAction: 'auto' }}
+      >
+        <button type="button" onClick={onClose} aria-label="Close" className="ar-icon-button absolute top-3 right-3 z-20"><X className="w-5 h-5" /></button>
+
+        <div className="relative shrink-0 h-[36%] md:h-auto md:w-[46%] bg-[#03050a] cursor-grab active:cursor-grabbing" style={{ touchAction: 'none' }}>
+          <Suspense fallback={<img src={`/worlds/${world.id}.webp`} alt="" className="absolute inset-0 m-auto h-2/3 object-contain" />}>
+            <PlanetGlobe world={world} openSpot={spot} onSpot={(i) => { setSpot(spot === i ? null : i); setTab('meet'); }} underClouds={underClouds} />
+          </Suspense>
+          {world.id === 'venus' && (
+            <button type="button" onClick={() => { setUnderClouds(!underClouds); setSpot(null); }} aria-pressed={underClouds} className="ar-button absolute left-3 bottom-3">
+              {underClouds ? 'Put the clouds back' : 'See under the clouds'}
+            </button>
+          )}
         </div>
 
-        {/* Scrollable Modal Content */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3.5 scrollbar-thin">
-          {/* 3D Interactive Planet Canvas Box */}
-          <div className="relative w-full h-52 rounded-md bg-[#06080d] border border-orbit-border flex items-center justify-center overflow-hidden">
-            <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-            <div className="absolute bottom-2 left-2.5 text-[10px] text-slate-400 bg-orbit-background/90 px-2 py-0.5 rounded border border-orbit-border flex items-center gap-1.5 pointer-events-none">
-              <Sparkles className="w-3 h-3 text-amber-400" />
-              <span>Drag to rotate 3D sphere &bull; 2K NASA texture</span>
-            </div>
-            <div className="absolute top-2 right-2.5 text-[10px] text-sky-300 bg-orbit-background/90 px-2 py-0.5 rounded border border-orbit-border pointer-events-none font-mono tabular-nums">
-              Tilt: {body.axialTiltDeg}°
-            </div>
+        <div className="flex-1 min-h-0 flex flex-col">
+          <header className="px-4 sm:px-6 pt-4 pr-16">
+            <h2 className="text-2xl sm:text-3xl font-semibold text-white leading-tight">{world.name}</h2>
+            <p className="text-sm sm:text-base text-slate-300">{world.tagline}</p>
+          </header>
+          <div className="flex px-2 sm:px-4 mt-2 border-b border-slate-700" role="tablist">
+            {TABS.map((t) => (
+              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => pick(t.id)}
+                className={`h-11 px-2.5 sm:px-3 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === t.id ? 'border-orbit-primary text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>
+                {t.label}
+              </button>
+            ))}
           </div>
 
-          {/* Tab Navigation */}
-          <div className="flex items-center bg-orbit-card p-1 rounded-md border border-orbit-border text-xs">
-            <button
-              onClick={() => setActiveTab('overview')}
-              className={`flex-1 min-h-[32px] py-1 rounded text-[11px] font-medium transition flex items-center justify-center gap-1.5 ${
-                activeTab === 'overview'
-                  ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Radio className="w-3.5 h-3.5" />
-              <span>Distance & Stats</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('geology')}
-              className={`flex-1 min-h-[32px] py-1 rounded text-[11px] font-medium transition flex items-center justify-center gap-1.5 ${
-                activeTab === 'geology'
-                  ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Structure</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('facts')}
-              className={`flex-1 min-h-[32px] py-1 rounded text-[11px] font-medium transition flex items-center justify-center gap-1.5 ${
-                activeTab === 'facts'
-                  ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>Science Facts</span>
-            </button>
-          </div>
+          <div key={tab} role="tabpanel" className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 text-[15px] leading-relaxed text-slate-200" style={{ touchAction: 'pan-y' }}>
+            {tab === 'meet' && (
+              <div className="space-y-5">
+                {place ? (
+                  <section aria-live="polite">
+                    <h3 className="text-lg font-semibold text-white">{place.title}</h3>
+                    <p className="mt-1">{place.text}</p>
+                    <button type="button" className="ar-button mt-3" onClick={() => setSpot(null)}>Back to {world.name}</button>
+                  </section>
+                ) : (
+                  <section>
+                    <p>{world.about[level]}</p>
+                    <label className="mt-2 flex items-center gap-2 text-sm text-slate-400">
+                      Written for
+                      <select value={level} onChange={(e) => { const next = e.target.value as Level; setLevel(next); saveReadingLevel(next); }} className="h-9 rounded-md bg-slate-900 border border-slate-600 px-2 text-slate-100">
+                        {LEVELS.map((l) => <option key={l.id} value={l.id}>{l.ages}</option>)}
+                      </select>
+                    </label>
+                  </section>
+                )}
 
-          {/* TAB 1: Distance & Overview */}
-          {activeTab === 'overview' && (
-            <div className="space-y-3">
-              {/* Distance from Earth Callout */}
-              <div className="bg-orbit-card border border-orbit-border rounded-md p-3 flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] text-slate-400 uppercase tracking-wider font-medium block">
-                    Real-Time Distance from Earth
-                  </span>
-                  <div className="flex items-baseline gap-2 pt-0.5">
-                    <span className="text-xl font-bold font-mono tabular-nums text-white">
-                      {distanceKm > 1000000
-                        ? `${(distanceKm / 1000000).toFixed(1)}M km`
-                        : `${distanceKm.toLocaleString()} km`}
-                    </span>
-                    <span className="text-xs text-sky-400 font-mono tabular-nums">({distanceAu.toFixed(3)} AU)</span>
+                <section>
+                  <h3 className="font-semibold text-white">Tap a white dot on the globe</h3>
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {world.spots.map((s, i) => (
+                      <button key={s.title} type="button" aria-pressed={spot === i} onClick={() => { setUnderClouds(false); setSpot(spot === i ? null : i); }} className="ar-button aria-pressed:bg-slate-100 aria-pressed:text-slate-900">{s.title}</button>
+                    ))}
                   </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 uppercase tracking-wider font-medium block">
-                    Light Travel Time
-                  </span>
-                  <span className="text-xs font-mono tabular-nums font-medium text-amber-400 flex items-center gap-1 justify-end pt-0.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>{lightTimeFormatted}</span>
-                  </span>
-                </div>
-              </div>
+                </section>
 
-              {/* Physical Stats Grid */}
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="bg-orbit-card p-2 rounded-md border border-orbit-border">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Diameter</span>
-                  <span className="text-white font-mono tabular-nums">{body.scientificInfo.diameterKm.toLocaleString()} km</span>
-                </div>
-                <div className="bg-orbit-card p-2 rounded-md border border-orbit-border">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Surface Gravity</span>
-                  <span className="text-emerald-400 font-mono tabular-nums">{body.surfaceGravity}</span>
-                </div>
-                <div className="bg-orbit-card p-2 rounded-md border border-orbit-border">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Day Length (Spin)</span>
-                  <span className="text-white font-mono tabular-nums">{body.scientificInfo.dayLength}</span>
-                </div>
-                <div className="bg-orbit-card p-2 rounded-md border border-orbit-border">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Orbital Year</span>
-                  <span className="text-white font-mono tabular-nums">{body.scientificInfo.yearLength}</span>
-                </div>
-                <div className="bg-orbit-card p-2 rounded-md border border-orbit-border">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Temperature</span>
-                  <span className="text-amber-300 font-mono tabular-nums">{body.scientificInfo.temperature}</span>
-                </div>
-                <div className="bg-orbit-card p-2 rounded-md border border-orbit-border">
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Moons</span>
-                  <span className="text-sky-300 font-mono tabular-nums">{body.scientificInfo.moons} known</span>
-                </div>
-              </div>
+                {coordinates && (
+                  <p className="border-l-2 border-orbit-primary pl-3">
+                    Right now it is {distanceWords(kmFor(coordinates))} away. Its light takes {lightTime(kmFor(coordinates))} to reach you, so you see it as it was that long ago.
+                  </p>
+                )}
 
-              {coordinates && (
-                <div className="bg-orbit-card p-2.5 rounded-md border border-orbit-border text-[11px] font-mono tabular-nums text-slate-300 flex items-center justify-between">
-                  <span>Current Az: <strong className="text-amber-400">{coordinates.azimuthDeg.toFixed(1)}°</strong></span>
-                  <span>Alt: <strong className={coordinates.altitudeDeg >= 0 ? 'text-emerald-400' : 'text-slate-400'}>
-                    {coordinates.altitudeDeg >= 0 ? '+' : ''}{coordinates.altitudeDeg.toFixed(1)}°
-                  </strong></span>
-                  <span>Status: <strong className={coordinates.isAboveHorizon ? 'text-emerald-400' : 'text-slate-400'}>
-                    {coordinates.isAboveHorizon ? 'Above Horizon' : 'Sub-Horizon'}
-                  </strong></span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 2: Structure & Minerals */}
-          {activeTab === 'geology' && (
-            <div className="space-y-3 animate-fade-in">
-              <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Internal Structure Cross-Section</span>
-                </h4>
-                <div className="space-y-1.5 text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
-                    <span className="text-amber-400 font-bold text-[11px]">Core: </span>
-                    <span className="text-slate-300">{body.composition.core}</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
-                    <span className="text-sky-400 font-bold text-[11px]">Mantle: </span>
-                    <span className="text-slate-300">{body.composition.mantle}</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
-                    <span className="text-emerald-400 font-bold text-[11px]">Crust / Surface: </span>
-                    <span className="text-slate-300">{body.composition.crust}</span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
-                    <span className="text-indigo-400 font-bold text-[11px]">Atmosphere: </span>
-                    <span className="text-slate-300">{body.composition.atmosphere}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Minerals & Chemical Compounds Tag Cloud */}
-              <div className="space-y-1.5 pt-1">
-                <h4 className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Key Minerals & Elements Discovered</span>
-                </h4>
-                <div className="flex flex-wrap gap-1.5">
-                  {body.mineralsAndElements.map((mineral) => (
-                    <span
-                      key={mineral}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-sky-950/60 border border-sky-500/30 text-sky-200"
-                    >
-                      {mineral}
-                    </span>
+                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+                  {[
+                    ['Size', world.id === 'sun' ? '109 Earths would fit side by side across it' : world.diameterKm > 12742 ? `${(world.diameterKm / 12742).toFixed(1)} times as wide as Earth` : `${Math.round((world.diameterKm / 12742) * 100)}% as wide as Earth`],
+                    ['Your weight there', `If you weigh 40 kg here, scales there would show ${Math.round(40 * world.gravity)} kg`],
+                    ['One day', world.day],
+                    ['One year', world.yearDays ? (world.yearDays < 800 ? `${world.yearDays} Earth days` : `${Math.round(world.yearDays / 365.25)} Earth years`) : null],
+                    ['Temperature', world.temp.text],
+                    ['Moons', world.moons],
+                  ].map(([k, v]) => v && (
+                    <div key={k}><dt className="text-slate-400">{k}</dt><dd className="text-white">{v}</dd></div>
                   ))}
-                </div>
-              </div>
-            </div>
-          )}
+                </dl>
 
-          {/* TAB 3: Mind-Blowing Fun Facts */}
-          {activeTab === 'facts' && (
-            <div className="space-y-2.5 animate-fade-in">
-              <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-950/40 to-slate-950 border border-amber-500/30 flex items-start gap-3">
-                <span className="text-xl leading-none">💡</span>
-                <div>
-                  <h5 className="text-xs font-bold text-amber-300">NASA Science Insight</h5>
-                  <p className="text-xs text-slate-200 pt-0.5 leading-relaxed">{body.scientificInfo.specialFact}</p>
-                </div>
-              </div>
+                <section>
+                  <h3 className="font-semibold text-white">Good to know</h3>
+                  <ul className="list-disc pl-5 mt-1 space-y-1 marker:text-orbit-primary">{world.facts.map((f) => <li key={f}>{f}</li>)}</ul>
+                </section>
 
-              <div className="space-y-2">
-                {body.funFacts.map((fact, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 flex items-start gap-2.5 text-xs leading-relaxed text-slate-300"
-                  >
-                    <span className="text-amber-400 font-bold font-mono text-sm">#{idx + 1}</span>
-                    <span>{fact}</span>
-                  </div>
+                <figure>
+                  <img src={`/photos/${world.id}.webp`} alt={`${world.name}, photographed from space`} loading="lazy" className="w-full max-h-80 object-contain bg-black rounded-md" />
+                  <figcaption className="text-sm text-slate-400 mt-1.5">A real picture. {world.photo.text} Credit: {world.photo.credit}</figcaption>
+                </figure>
+              </div>
+            )}
+
+            {tab === 'inside' && (
+              <div className="space-y-4">
+                <p><b className="text-white">{world.surface.title}.</b> {world.surface.text}</p>
+                <Layers body={body} />
+                <p><b className="text-white">Could you visit?</b> {world.pack}</p>
+              </div>
+            )}
+
+            {tab === 'missions' && (
+              <div className="space-y-5">
+                {MISSIONS.filter((m) => m.world === world.id).map((m) => (
+                  <article key={m.name + m.year}>
+                    <h3 className="text-lg font-semibold text-white leading-tight">{m.name}</h3>
+                    <p className="text-sm text-slate-400">{agencyNames(m.agencies)}, {m.year.toLowerCase()}</p>
+                    <p className="mt-1.5 font-medium text-white">{m.asked}</p>
+                    <p>{m.found}</p>
+                    <a href={m.source} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline underline-offset-4 text-slate-300 hover:text-white py-1.5">Read about it from {m.source.includes('isro.gov') ? 'ISRO' : m.source.includes('esa.int') ? 'ESA' : 'NASA'}<ArrowUpRight className="w-4 h-4" /></a>
+                  </article>
                 ))}
+                <section className="rounded-lg bg-slate-800/60 p-4">
+                  <h3 className="font-semibold text-white">Nobody knows yet: {UNKNOWN[world.id].q}</h3>
+                  <p className="mt-1">{UNKNOWN[world.id].think}</p>
+                </section>
+                <a href={factUrl(world.id)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline underline-offset-4 text-slate-300 hover:text-white">More facts on NASA’s site<ArrowUpRight className="w-4 h-4" /></a>
               </div>
-            </div>
-          )}
-        </div>
+            )}
 
-        {/* Modal Action Footer */}
-        <div className="p-3.5 border-t border-slate-800 bg-slate-950/90 flex items-center justify-between gap-3">
-          {onNavigateTo3DExplorer && (
-            <button
-              onClick={() => onNavigateTo3DExplorer(body.id)}
-              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-sky-300 transition flex items-center gap-1.5 border border-slate-700"
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>Track in 3D Sky Explorer</span>
-            </button>
-          )}
+            {tab === 'quiz' && <Quiz bodyId={body.id} />}
+          </div>
 
-          <button
-            onClick={onClose}
-            className="flex-1 py-2 px-4 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/20"
-          >
-            <span>Continue Scanning Sky</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <footer className="flex gap-2 p-3 sm:px-6 border-t border-slate-700">
+            {onNavigateTo3DExplorer && bodyId !== 'Earth' && (
+              <button type="button" onClick={() => onNavigateTo3DExplorer(bodyId)} className="ar-button"><Globe className="w-4 h-4" />See its path</button>
+            )}
+            <button type="button" onClick={onClose} className="ar-button-main flex-1">{closeLabel}</button>
+          </footer>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** A wedge cut out of the world, from the centre outwards. Layer thickness is not to scale. */
+function Layers({ body }: { body: Pick<CelestialBodyInfo, 'composition'> & { id: string; category: string } }) {
+  const gas = body.category === 'gas_giant' || body.category === 'ice_giant' || body.id === 'Sun';
+  const layers = [
+    { name: 'Air', text: body.composition.atmosphere, color: '#7fb4d8' },
+    { name: gas ? 'Outer layer' : 'Crust', text: body.composition.crust, color: '#b98556' },
+    { name: gas ? 'Middle' : 'Mantle', text: body.composition.mantle, color: '#d9622b' },
+    { name: 'Core', text: body.composition.core, color: '#ffd479' },
+  ];
+  return (
+    <div className="grid grid-cols-[88px_1fr] gap-4 items-stretch">
+      <svg viewBox="0 0 88 300" preserveAspectRatio="none" className="w-full h-full min-h-[260px]" aria-hidden>
+        {[300, 262, 205, 100].map((r, i) => (
+          <path key={r} d={`M44 300 L${44 - r * 0.146} ${300 - r * 0.99} Q44 ${300 - r * 1.02} ${44 + r * 0.146} ${300 - r * 0.99} Z`} fill={layers[i].color} />
+        ))}
+      </svg>
+      <dl className="flex flex-col justify-between gap-3 text-sm">
+        {layers.map((l) => (
+          <div key={l.name}>
+            <dt className="font-semibold text-white flex items-center gap-2"><i className="w-3 h-3 rounded-full" style={{ background: l.color }} />{l.name}</dt>
+            <dd className="text-slate-300">{l.text}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function Quiz({ bodyId }: { bodyId: string }) {
+  const world = worldById(bodyId.toLowerCase())!;
+  const { awardGameXp } = useMissionProgressContext();
+  const [i, setI] = useState(0);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [right, setRight] = useState(0);
+  const q = world.quiz[i];
+
+  if (!q) {
+    return (
+      <div className="space-y-3">
+        <h3 className="text-lg font-semibold text-white">You got {right} out of {world.quiz.length}</h3>
+        <p>{right === world.quiz.length ? `You really know ${world.name}.` : 'The answers are all in the Explore tab. Have another go whenever you like.'}</p>
+        <button type="button" className="ar-button" onClick={() => { setI(0); setRight(0); setPicked(null); }}>Try again</button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-400">Question {i + 1} of {world.quiz.length}</p>
+      <h3 className="text-lg font-semibold text-white">{q.q}</h3>
+      <div className="grid gap-2">
+        {q.options.map((o, n) => {
+          const good = picked !== null && n === q.answer;
+          const bad = picked === n && n !== q.answer;
+          return (
+            <button key={o} type="button" disabled={picked !== null} onClick={() => { setPicked(n); if (n === q.answer) setRight(right + 1); }}
+              className={`min-h-[3rem] px-4 rounded-lg text-left font-medium flex items-center justify-between transition-colors ${good ? 'bg-emerald-300 text-slate-950' : bad ? 'bg-slate-700 text-slate-400 line-through' : 'bg-slate-800 text-white enabled:hover:bg-slate-700'}`}>
+              {o}{good && <Check className="w-5 h-5" />}
+            </button>
+          );
+        })}
+      </div>
+      {picked !== null && (
+        <div aria-live="polite">
+          <p>{picked === q.answer ? 'Yes. ' : 'Not quite. '}{q.why}</p>
+          <button type="button" className="ar-button-main mt-3" onClick={() => {
+            if (i + 1 === world.quiz.length && saveQuiz(bodyId)) awardGameXp(20, `Finished the ${bodyId} quiz`);
+            setI(i + 1);
+            setPicked(null);
+          }}>{i + 1 === world.quiz.length ? 'See your score' : 'Next question'}</button>
+        </div>
+      )}
     </div>
   );
 }

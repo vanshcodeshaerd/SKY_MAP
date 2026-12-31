@@ -1,3 +1,4 @@
+import { directionWord, heightWord } from './skyWords';
 import { CELESTIAL_BODIES, CELESTIAL_BODY_LIST, GeodeticLocation, CelestialBodyId } from '../types/astronomy';
 import { getAllCelestialPositions } from './astronomyEngine';
 import type { MissionProgressState } from '../types/missions';
@@ -54,8 +55,8 @@ export function getDailyChallenge(
   const meta = CELESTIAL_BODIES[pick.id];
 
   const hint = pos.isAboveHorizon
-    ? `Look ${Math.round(pos.azimuthDeg)}° azimuth, ${Math.round(pos.altitudeDeg)}° above the horizon.`
-    : `${meta.name} is below the horizon now—use AR sub-horizon mode or try tonight for a visible target.`;
+    ? `Face ${directionWord(pos.azimuthDeg)}. It is ${heightWord(pos.altitudeDeg)}.`
+    : `${meta.name} is below the horizon now.`;
 
   return {
     dateKey,

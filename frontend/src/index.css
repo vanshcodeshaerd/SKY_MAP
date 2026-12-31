@@ -60,13 +60,13 @@
   }
 
   .font-orbitarium-display {
-    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Bricolage Grotesque', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-weight: 700;
     letter-spacing: -0.02em;
   }
 
   .font-welcome-serif {
-    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Bricolage Grotesque', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-weight: 700;
     letter-spacing: -0.025em;
   }
@@ -89,7 +89,7 @@
 }
 
 .skymap-page-title {
-  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  font-family: 'Bricolage Grotesque', 'Inter', sans-serif;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--orbit-foreground);
@@ -179,7 +179,7 @@
 }
 
 .orbitarium-root .welcome-hero-accent {
-  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  font-family: 'Bricolage Grotesque', 'Inter', sans-serif;
   font-style: normal;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -547,3 +547,58 @@
     }
   }
 }
+
+/* AR scanner controls */
+@layer components {
+  .ar-button,
+  .ar-button-main {
+    @apply inline-flex items-center justify-center gap-1.5 min-h-[2.5rem] px-3.5 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50;
+  }
+  .ar-button { @apply bg-slate-800/95 text-slate-100 hover:bg-slate-700; }
+  .ar-button-main { @apply bg-orbit-primary text-slate-950 hover:brightness-110; }
+  .ar-icon-button {
+    @apply w-10 h-10 grid place-items-center rounded-lg bg-[#0a101b]/90 border border-slate-700 text-slate-200 hover:text-white hover:border-slate-500 transition-colors;
+  }
+  .ar-icon-button[aria-pressed='true'] { @apply bg-slate-100 text-slate-900; }
+  .ar-panel {
+    @apply absolute z-40 top-[5.75rem] bottom-2 inset-x-2 sm:left-auto sm:right-2 sm:w-80 rounded-lg bg-[#0a101b]/[.97] border border-slate-700 p-4 space-y-3 pointer-events-auto cursor-default overflow-y-auto;
+    height: fit-content;
+    max-height: calc(100% - 6.5rem);
+    touch-action: pan-y;
+  }
+  .ar-choice { @apply w-full flex items-center gap-3 p-2 rounded-lg bg-slate-800/70 hover:bg-slate-700 text-left text-sm text-slate-300 transition-colors; }
+  .ar-choice img { @apply w-14 h-14 object-contain shrink-0; }
+  .ar-choice b { @apply block text-base font-semibold text-white; }
+}
+.ar-planet-name {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  text-align: center;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #fff;
+  text-shadow: 0 1px 5px #000, 0 0 2px #000;
+}
+.ar-planet-name small { display: block; font-size: 0.8125rem; font-weight: 400; color: #cbd5e1; }
+.ar-sky-text text { paint-order: stroke; stroke: rgb(3 6 14 / 0.7); stroke-width: 3px; stroke-linejoin: round; }
+.star-next { animation: star-next 1.5s ease-in-out infinite; }
+@keyframes star-next { 50% { opacity: 0.3; } }
+:where(button, a, input, summary, [tabindex]):focus-visible { outline: 2px solid var(--orbit-primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .star-next { animation: none; }
+}
+.globe-place { width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; }
+.globe-place::before { content: ''; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgb(255 255 255 / 0.28), 0 1px 5px #000; transition: transform 0.2s; }
+.globe-place:hover::before, .globe-place[aria-pressed='true']::before { transform: scale(1.35); background: var(--orbit-primary); }
+
+/* Front page: a round scan button that echoes the ring in the sky scanner */
+.scan-ring { position: relative; display: grid; place-items: center; width: 7.25rem; height: 7.25rem; border-radius: 50%; flex-shrink: 0; background: var(--orbit-primary); color: #14100a; font-weight: 700; line-height: 1.1; text-align: center; text-shadow: none; transition: transform 0.25s, background 0.25s; }
+.scan-ring::before { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid rgb(255 255 255 / 0.28); }
+.scan-ring::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--orbit-primary); animation: scan-turn 3.2s linear infinite; }
+.scan-ring:hover { transform: scale(1.05); background: #ffc670; }
+.scan-ring:focus-visible { outline: 3px solid #fff; outline-offset: 14px; }
+@keyframes scan-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .scan-ring::after { animation: none; } }

@@ -1,41 +1,44 @@
 import { CELESTIAL_BODY_LIST } from '../types/astronomy';
 import { useMissionProgressContext } from '../hooks/useMissionProgress';
 import { getPlanetThumbnail } from '../services/planetTextures';
+import { finishedQuizzes, joinedPictures } from '../services/skyGames';
+import { PICTURES } from '../data/starPictures';
+import { ART } from '../services/starSky';
 
 export function CollectionBook() {
   const { progress } = useMissionProgressContext();
-  const discovered = new Set(progress.discoveredBodyIds);
+  const found = new Set(progress.discoveredBodyIds);
+  const quizzes = finishedQuizzes();
+  const joined = joinedPictures();
 
   return (
-    <div className="w-full max-w-3xl mx-auto mb-6 rounded-xl border border-orbit-border bg-orbit-card/80 p-4">
-      <p className="text-xs font-semibold text-slate-200 mb-1">Planet collection book</p>
-      <p className="text-[11px] text-slate-500 mb-3">
-        Discover bodies in AR (TARGET LOCKED). {discovered.size}/{CELESTIAL_BODY_LIST.length}{' '}
-        logged on this device.
-      </p>
-      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-        {CELESTIAL_BODY_LIST.map((b) => {
-          const found = discovered.has(b.id);
-          return (
-            <div
-              key={b.id}
-              className={`flex flex-col items-center gap-1 p-2 rounded-lg border text-center transition ${
-                found
-                  ? 'border-emerald-500/40 bg-emerald-500/5'
-                  : 'border-slate-800 bg-slate-950/50 opacity-50 grayscale'
-              }`}
-              title={found ? `Discovered: ${b.name}` : `Not yet discovered: ${b.name}`}
-            >
-              <img
-                src={getPlanetThumbnail(b.id, 48)}
-                alt={b.name}
-                className="w-8 h-8 object-contain"
-              />
-              <span className="text-[10px] font-medium text-slate-300">{b.name}</span>
-            </div>
-          );
-        })}
+    <section className="space-y-6">
+      <div>
+        <h3 className="text-lg font-semibold text-white">Worlds you have found</h3>
+        <p className="text-sm text-slate-400">{found.size} of {CELESTIAL_BODY_LIST.length} found, {quizzes.length} quizzes finished</p>
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 mt-3">
+          {CELESTIAL_BODY_LIST.map((b) => (
+            <figure key={b.id} className="text-center">
+              <img src={getPlanetThumbnail(b.id)} alt="" className={`h-16 w-full object-contain ${found.has(b.id) ? '' : 'brightness-[0.16] grayscale'}`} />
+              <figcaption className={`text-sm mt-1 ${found.has(b.id) ? 'text-white' : 'text-slate-500'}`}>{b.name}</figcaption>
+            </figure>
+          ))}
+        </div>
       </div>
-    </div>
+      <div>
+        <h3 className="text-lg font-semibold text-white">Star pictures you have joined</h3>
+        <p className="text-sm text-slate-400">{joined.length} of {PICTURES.length}. Play “Star pictures” in the sky scanner to add more.</p>
+        {joined.length > 0 && (
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 mt-3">
+            {PICTURES.filter((p) => joined.includes(p.id)).map((p) => (
+              <figure key={p.id} className="text-center">
+                {ART[p.id] && <img src={`/constellations-art/${ART[p.id].file.split('/').pop()}`} alt="" className="h-20 w-full object-contain" />}
+                <figcaption className="text-sm mt-1 text-white">{p.name}</figcaption>
+              </figure>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

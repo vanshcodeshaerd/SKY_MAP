@@ -4,7 +4,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { WelcomeViewportLayout } from './useWelcomeViewportLayout';
 import * as THREE from 'three';
 
-/** Same left-copy / right-solar framing on phone, tablet, and desktop. */
+/** Planets above the words on a phone, beside them on anything wider. */
 export function WelcomeResponsiveCamera({
   layout,
   controlsRef,
@@ -21,7 +21,7 @@ export function WelcomeResponsiveCamera({
       camera.fov = layout.fov;
 
       const xOffset = -Math.round(size.width * layout.viewShiftRatio);
-      camera.setViewOffset(size.width, size.height, xOffset, 0, size.width, size.height);
+      camera.setViewOffset(size.width, size.height, xOffset, Math.round(size.height * layout.viewLiftRatio), size.width, size.height);
       camera.updateProjectionMatrix();
     }
 

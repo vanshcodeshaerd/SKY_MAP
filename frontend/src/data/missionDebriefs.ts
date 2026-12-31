@@ -3,17 +3,17 @@ import type { MissionId } from '../types/missions';
 /** Short “what you learned” copy shown after each mission (CGIP learning goals). */
 export const MISSION_DEBRIEFS: Record<MissionId, string> = {
   cadet_setup:
-    'You connected your observatory to Earth: latitude and longitude feed ephemeris math that outputs azimuth and altitude—the same numbers AR projection uses later.',
+    'Your place on Earth and the time are enough to work out where every planet is. People in another city see them in a different spot.',
   math_agreement:
-    'Browser VSOP87 math and server NASA JPL DE421 agreed within a tiny angle. That proves our client is fast enough for AR while the server is the accuracy benchmark.',
+    'Two different methods gave almost the same answer. That is how scientists learn to trust a result.',
   sky_scanner:
-    'You aligned a 3D sky direction with your camera using compass heading and tilt. That is the same ENU → camera → screen pipeline used in computer graphics MVP thinking.',
+    'Your phone used its compass and tilt sensors to work out which part of the sky it was pointing at.',
   orbit_master:
-    'The 3D map shows the diurnal path: the Sun’s arc comes from time + location. Visible and hidden parts of the orbit match altitude above the horizon.',
+    'The Sun seems to cross the sky because Earth is spinning. The curved line shows its path for one whole day.',
   lab_detective:
-    'OpenCV turned pixels into a bright-region centroid. Optical detection is not perfect—it must be compared to math, not trusted alone.',
+    'A computer sees a photo as numbers, and big numbers are bright. It can be fooled, so scientists always check with a second method.',
   planet_collector:
-    'You discovered multiple worlds in one sky session. Each lock adds to your personal catalog—like a mini planetarium field journal.',
+    'You found three worlds. All of them stay close to one line across the sky, because the planets orbit in nearly the same flat plane.',
 };
 
 export function getMissionDebrief(missionId: MissionId): string {

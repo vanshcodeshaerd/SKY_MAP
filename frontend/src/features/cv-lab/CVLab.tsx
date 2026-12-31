@@ -1,303 +1,280 @@
-import { useState, useRef, useEffect } from 'react';
-import { Upload, Sparkles, Sliders, AlertTriangle, Layers, Info, Image as ImageIcon } from 'lucide-react';
-import { VisionProcessResult } from '../../types/astronomy';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, ImagePlus } from 'lucide-react';
 import { uploadVisionImage } from '../../services/api';
 import { useMissionProgressContext } from '../../hooks/useMissionProgress';
+import { detect, firstThreshold, type Kind, type Stages } from '../../services/detectLight';
+import { STARS, centreOf, cross, dot, norm } from '../../services/starSky';
 
 interface CVLabProps {
   initialFile?: File | null;
   onConsumeInitialFile?: () => void;
 }
 
+interface Picture { rgba: Uint8ClampedArray; width: number; height: number; canvas: HTMLCanvasElement; name: string }
+
+const MAX_SIDE = 720;
+const SAMPLES: { name: string; kind: Kind; src?: string; credit: string }[] = [
+  { name: 'The Moon', kind: 'bright', src: '/photos/moon.webp', credit: 'Photo: NASA/GSFC/Arizona State University' },
+  { name: 'Saturn', kind: 'bright', src: '/photos/saturn.webp', credit: 'Photo: NASA/JPL/Space Science Institute' },
+  { name: 'Orion', kind: 'stars', credit: 'Drawn from real star positions in the Hipparcos catalogue' },
+];
+
+/** Orion as a camera would see it: real places and brightness, plus a little camera noise. */
+function drawOrion(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 640;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#070a14';
+  g.fillRect(0, 0, 640, 640);
+  const mid = centreOf('Ori');
+  const right = norm(cross(mid, [0, 0, 1]));
+  const up = cross(right, mid);
+  for (const s of STARS) {
+    const d = dot(s.eq, mid);
+    if (d < 0.8) continue;
+    const x = 320 + (dot(s.eq, right) / d) * 1150, y = 320 - (dot(s.eq, up) / d) * 1150;
+    const r = Math.max(1.3, 5.2 - s.mag * 0.85);
+    const glow = g.createRadialGradient(x, y, 0, x, y, r * 1.6);
+    glow.addColorStop(0, '#fff');
+    glow.addColorStop(0.5, s.bv > 1 ? 'rgba(255,205,160,.85)' : 'rgba(205,220,255,.85)');
+    glow.addColorStop(1, 'rgba(120,150,255,0)');
+    g.fillStyle = glow;
+    g.fillRect(x - 12, y - 12, 24, 24);
+  }
+  return c;
+}
+
+function toPicture(source: CanvasImageSource, w: number, h: number, name: string): Picture {
+  const k = Math.min(1, MAX_SIDE / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * k);
+  canvas.height = Math.round(h * k);
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return { rgba: g.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height, canvas, name };
+}
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('That file could not be opened as a picture. Try a JPEG or PNG photo.'));
+    img.src = url;
+  });
+}
+
+const ROUND_WORDS = (r: number) => (r > 0.85 ? 'almost a perfect circle' : r > 0.6 ? 'roundish' : 'not very round');
+
 export function CVLab({ initialFile, onConsumeInitialFile }: CVLabProps = {}) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [threshold, setThreshold] = useState<number>(240);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [picture, setPicture] = useState<Picture | null>(null);
+  const [kind, setKind] = useState<Kind>('bright');
+  const [threshold, setThreshold] = useState(200);
+  const [found, setFound] = useState<Stages | null>(null);
+  const [credit, setCredit] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<VisionProcessResult | null>(null);
+  const [check, setCheck] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const chooser = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const { markCvLabProcessed } = useMissionProgressContext();
 
-  useEffect(() => {
-    if (!initialFile) return;
-    setSelectedFile(initialFile);
-    setPreviewUrl(URL.createObjectURL(initialFile));
-    setResult(null);
+  const open = (next: Picture, nextKind: Kind, nextCredit = '') => {
+    setPicture(next);
+    setKind(nextKind);
+    setThreshold(firstThreshold(next.rgba, next.width, next.height, nextKind));
+    setCredit(nextCredit);
     setError(null);
-    onConsumeInitialFile?.();
+    setCheck(null);
+    markCvLabProcessed();
+  };
 
-    let cancelled = false;
-    setLoading(true);
-    uploadVisionImage(initialFile, threshold)
-      .then((res) => {
-        if (!cancelled) {
-          setResult(res);
-          markCvLabProcessed();
-        }
-      })
-      .catch((err: any) => {
-        if (!cancelled) setError(err.message || 'Vision analysis failed');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [initialFile]);
-
-  // Handle image file selection
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      setSelectedFile(file);
-      setPreviewUrl(URL.createObjectURL(file));
-      setResult(null);
-      setError(null);
+  const openFile = async (file: File) => {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImage(url);
+      open(toPicture(img, img.naturalWidth, img.naturalHeight, file.name), 'bright');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      URL.revokeObjectURL(url);
     }
   };
 
-  // Generate a synthetic test canvas image if user has no photos ready
-  const generateSyntheticSky = () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 640;
-    canvas.height = 480;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    // Dark blue sky gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, 480);
-    grad.addColorStop(0, '#0a192f');
-    grad.addColorStop(1, '#1e293b');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 640, 480);
-
-    // Simulated Sun disk (bright white core with golden corona)
-    const sunX = 380;
-    const sunY = 160;
-
-    const sunGrad = ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, 40);
-    sunGrad.addColorStop(0, '#ffffff');
-    sunGrad.addColorStop(0.3, '#fef08a');
-    sunGrad.addColorStop(0.7, '#f59e0b');
-    sunGrad.addColorStop(1, 'transparent');
-    ctx.fillStyle = sunGrad;
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, 40, 0, Math.PI * 2);
-    ctx.fill();
-
-    canvas.toBlob((blob) => {
-      if (blob) {
-        const file = new File([blob], 'synthetic_solar_frame.png', { type: 'image/png' });
-        setSelectedFile(file);
-        setPreviewUrl(URL.createObjectURL(file));
-        setResult(null);
-        setError(null);
-      }
-    }, 'image/png');
+  const openSample = async (s: (typeof SAMPLES)[number]) => {
+    try {
+      const source = s.src ? await loadImage(s.src) : drawOrion();
+      const [w, h] = source instanceof HTMLImageElement ? [source.naturalWidth, source.naturalHeight] : [source.width, source.height];
+      open(toPicture(source, w, h, s.name), s.kind, s.credit);
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
-  // Trigger OpenCV analysis
-  const runAnalysis = async () => {
-    if (!selectedFile) return;
-    setLoading(true);
-    setError(null);
+  useEffect(() => {
+    if (!initialFile) return;
+    void openFile(initialFile);
+    onConsumeInitialFile?.();
+  }, [initialFile]);
 
+  // A short pause keeps the slider smooth on a phone
+  useEffect(() => {
+    if (!picture) return;
+    const t = setTimeout(() => setFound(detect(picture.rgba, picture.width, picture.height, kind, threshold)), 60);
+    return () => clearTimeout(t);
+  }, [picture, kind, threshold]);
+
+  const changeKind = (next: Kind) => {
+    if (!picture) return;
+    setKind(next);
+    setCheck(null);
+    setThreshold(firstThreshold(picture.rgba, picture.width, picture.height, next));
+  };
+
+  const best = kind === 'bright' ? found?.blobs[0] : undefined;
+
+  const compare = async () => {
+    if (!picture) return;
+    setChecking(true);
+    setCheck(null);
     try {
-      const res = await uploadVisionImage(selectedFile, threshold);
-      setResult(res);
-      markCvLabProcessed();
-    } catch (err: any) {
-      setError(err.message || 'Vision analysis failed');
+      const blob = await new Promise<Blob | null>((r) => picture.canvas.toBlob(r, 'image/png'));
+      if (!blob) throw new Error('no picture');
+      const res = await uploadVisionImage(new File([blob], 'sky.png', { type: 'image/png' }), threshold);
+      const theirs = res.primary_candidate;
+      if (!theirs || !best) setCheck(!theirs && !best ? 'Both methods found nothing.' : 'The two methods disagree: only one of them found something. Try moving the slider.');
+      else {
+        const gap = Math.hypot(theirs.centroid_px[0] / res.dimensions.width - best.x / picture.width, theirs.centroid_px[1] / res.dimensions.height - best.y / picture.height) * 100;
+        setCheck(`The second program put the centre ${gap < 0.1 ? 'in the same place' : `${gap.toFixed(1)}% of the picture away`}. ${gap < 2 ? 'The two methods agree.' : 'They disagree, so look again at the slider.'}`);
+      }
+    } catch {
+      setCheck('The checking server cannot be reached right now. Everything above was worked out on your device, so it still counts.');
     } finally {
-      setLoading(false);
+      setChecking(false);
     }
   };
 
   return (
-    <div className="space-y-4 pb-12">
-      {/* Top Banner */}
-      <div className="bg-orbit-card border border-orbit-border rounded-lg p-4 space-y-1.5">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-amber-400" />
-          <h2 className="text-sm font-semibold text-slate-100">
-            OpenCV Computer Vision Laboratory (Digital Image Processing)
-          </h2>
-        </div>
-        <p className="text-xs text-slate-400 max-w-4xl leading-relaxed">
-          Evaluates classical digital image processing algorithms for extracting optical solar centroids from camera frames. Pipeline: <strong>BGR &rarr; Grayscale</strong>, <strong>Gaussian blur</strong>, <strong>luminance thresholding</strong>, <strong>morphological opening/closing</strong>, and <strong>spatial image moments (m10/m00, m01/m00)</strong>.
+    <div className="space-y-6 pb-6">
+      <header className="max-w-3xl">
+        <h1 className="skymap-page-title text-3xl sm:text-4xl">Teach a computer to see the sky</h1>
+        <p className="mt-2 text-slate-300 text-base leading-relaxed">
+          Telescopes and spacecraft find their targets by looking for light in pictures. Choose a photo and watch how it works, one step at a time.
         </p>
+      </header>
+
+      <input ref={chooser} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void openFile(f); }} />
+      <input ref={camera} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void openFile(f); }} />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => camera.current?.click()} className="ar-button-main"><Camera className="w-5 h-5" />Take a photo</button>
+        <button type="button" onClick={() => chooser.current?.click()} className="ar-button"><ImagePlus className="w-5 h-5" />Choose a picture</button>
+        <span className="text-slate-400 text-sm px-1">or try</span>
+        {SAMPLES.map((s) => (
+          <button key={s.name} type="button" onClick={() => void openSample(s)} aria-pressed={picture?.name === s.name} className="ar-button aria-pressed:bg-slate-100 aria-pressed:text-slate-900">{s.name}</button>
+        ))}
       </div>
+      <p className="text-sm text-slate-400 !mt-3">Never point a camera at the Sun. Your pictures stay on this device unless you ask for a second check.</p>
+      {error && <p role="alert" className="text-amber-200">{error}</p>}
 
-      {/* Main Workspace Grid: Controls & Preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Left Column: Input & Parameter Controls */}
-        <div className="bg-orbit-card border border-orbit-border rounded-lg p-4 space-y-4">
-          <div className="flex items-center gap-2 text-slate-200 font-semibold text-xs border-b border-orbit-border pb-2.5 uppercase tracking-wider">
-            <Sliders className="w-3.5 h-3.5 text-amber-400" />
-            <span>Image Source & Parameters</span>
-          </div>
+      {picture && found && (
+        <>
+          <div className="grid lg:grid-cols-[1.35fr_1fr] gap-6 items-start">
+            <figure>
+              <div className="relative mx-auto w-fit max-w-full bg-black rounded-lg overflow-hidden">
+                <Pixels width={picture.width} height={picture.height} paint={(g) => g.drawImage(picture.canvas, 0, 0)} deps={[picture]} className="max-h-[62vh]" label={`${picture.name}, with the light the computer found marked`} />
+                <svg viewBox={`0 0 ${picture.width} ${picture.height}`} className="absolute inset-0 w-full h-full" aria-hidden>
+                  {(kind === 'bright' ? found.blobs.slice(0, 1) : found.blobs.slice(0, 400)).map((b, i) => (
+                    <circle key={i} cx={b.x} cy={b.y} r={kind === 'bright' ? b.radius + 4 : Math.max(6, b.radius + 4)} fill="none" stroke="#ffd166" strokeWidth={Math.max(1.5, picture.width / (kind === 'bright' ? 220 : 420))} />
+                  ))}
+                  {best && <path d={`M${best.x - 12} ${best.y}h24M${best.x} ${best.y - 12}v24`} stroke="#ffd166" strokeWidth={picture.width / 260} />}
+                </svg>
+              </div>
+              {credit && <figcaption className="text-sm text-slate-400 mt-2 text-center">{credit}</figcaption>}
+            </figure>
 
-          {/* Upload or Generate Synthetic Image */}
-          <div className="space-y-2">
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileChange}
-              accept="image/jpeg,image/png"
-              className="hidden"
-            />
+            <div className="space-y-5">
+              <div role="status">
+                <h2 className="text-2xl font-semibold text-white">
+                  {kind === 'stars' ? `${found.blobs.length} ${found.blobs.length === 1 ? 'star' : 'stars'} found` : best ? 'Found it' : 'Nothing bright enough'}
+                </h2>
+                <p className="mt-1 text-slate-200">
+                  {kind === 'stars'
+                    ? 'Every small bright dot gets a ring. Some dots may be camera noise, a plane or a street light.'
+                    : best
+                      ? `The biggest bright shape covers ${((best.area / (picture.width * picture.height)) * 100).toFixed(1)}% of the picture and is ${ROUND_WORDS(best.round)}. The cross marks its middle.`
+                      : 'Move the slider to the left so that dimmer light counts too.'}
+                </p>
+              </div>
 
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full min-h-[44px] py-2.5 px-3 rounded-md border border-dashed border-orbit-border hover:border-amber-500/60 bg-orbit-background hover:bg-[#131926] text-slate-300 text-xs flex flex-col items-center justify-center gap-1 transition"
-            >
-              <Upload className="w-4 h-4 text-amber-400" />
-              <span className="truncate max-w-[240px]">{selectedFile ? selectedFile.name : 'Upload Sky Frame (JPEG / PNG)'}</span>
-            </button>
+              <fieldset>
+                <legend className="text-sm text-slate-300 mb-2">What are you looking for?</legend>
+                <div className="flex gap-2">
+                  <button type="button" aria-pressed={kind === 'bright'} onClick={() => changeKind('bright')} className="ar-button aria-pressed:bg-slate-100 aria-pressed:text-slate-900">One bright thing</button>
+                  <button type="button" aria-pressed={kind === 'stars'} onClick={() => changeKind('stars')} className="ar-button aria-pressed:bg-slate-100 aria-pressed:text-slate-900">Lots of stars</button>
+                </div>
+              </fieldset>
 
-            <button
-              onClick={generateSyntheticSky}
-              className="w-full min-h-[36px] py-1.5 px-3 rounded-md bg-orbit-elevated hover:bg-orbit-elevated text-slate-300 text-xs flex items-center justify-center gap-2 transition border border-orbit-border"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
-              <span>Generate Synthetic Solar Frame</span>
-            </button>
-          </div>
+              <label className="block">
+                <span className="text-sm text-slate-300">How bright must it be to count?</span>
+                <input type="range" min={10} max={250} value={threshold} onChange={(e) => { setThreshold(+e.target.value); setCheck(null); }} className="w-full h-10 accent-orbit-primary cursor-pointer" />
+                <span className="flex justify-between text-sm text-slate-400"><span>Dim light counts</span><span>Only the brightest</span></span>
+              </label>
 
-          {/* Threshold Parameter Slider */}
-          <div className="space-y-1.5 pt-2 border-t border-orbit-border">
-            <div className="flex justify-between items-center text-xs">
-              <span className="text-slate-300 text-[11px] font-medium">Luminance Threshold Cutoff:</span>
-              <span className="font-mono tabular-nums text-amber-400 font-bold">{threshold} / 255</span>
+              {kind === 'bright' && (
+                <div>
+                  <button type="button" onClick={() => void compare()} disabled={checking} className="ar-button">{checking ? 'Checking' : 'Get a second opinion'}</button>
+                  <p className="text-sm text-slate-400 mt-2">{check ?? 'Sends this picture to our server, where a different program, OpenCV, looks for the same thing. The server does not keep it.'}</p>
+                </div>
+              )}
             </div>
-            <input
-              type="range"
-              min="100"
-              max="255"
-              step="1"
-              value={threshold}
-              onChange={(e) => setThreshold(parseInt(e.target.value, 10))}
-              className="w-full accent-amber-500 bg-orbit-background rounded h-1.5 cursor-pointer"
-            />
-            <p className="text-[10px] text-slate-400 leading-normal">
-              Isolates pixel clusters where the camera sensor experiences optical charge saturation (blooming).
+          </div>
+
+          <section>
+            <h2 className="text-xl font-semibold text-white">How the computer did it</h2>
+            <ol className="grid sm:grid-cols-3 gap-5 mt-3">
+              <Step n={1} title="Forget the colours" text="Each dot of the picture becomes one number, from 0 for black to 255 for white." stages={found} data={found.grey} />
+              <Step n={2} title="Blur it a little" text="Blurring hides specks of camera noise, so they are not mistaken for something real." stages={found} data={found.smooth} />
+              <Step n={3} title="Keep only bright parts" text={`Everything above ${threshold} turns white. Then the computer finds the middle of each white shape.`} stages={found} data={found.mask} scale={255} />
+            </ol>
+            <p className="mt-5 max-w-3xl border-l-4 border-orbit-primary pl-4 text-slate-200">
+              <b className="text-white">Can you fool it?</b> Try a photo of a lamp, or a cloud lit by the Sun. The computer only knows “bright”. That is why scientists also work out where a planet should be, and check that both answers match.
             </p>
-          </div>
-
-          {/* Run Button */}
-          <button
-            onClick={runAnalysis}
-            disabled={!selectedFile || loading}
-            className={`w-full min-h-[40px] py-2 rounded-md text-xs font-semibold flex items-center justify-center gap-2 transition shadow ${
-              !selectedFile || loading
-                ? 'bg-orbit-elevated text-slate-500 cursor-not-allowed border border-orbit-border'
-                : 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold'
-            }`}
-          >
-            <Sparkles className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{loading ? 'Processing via OpenCV...' : 'Run Vision Extraction'}</span>
-          </button>
-
-          {error && (
-            <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-md text-xs text-rose-300 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Right Columns: Image Canvas Preview & Spatial Moment Metrics */}
-        <div className="lg:col-span-2 bg-orbit-card border border-orbit-border rounded-lg p-4 space-y-3">
-          <div className="flex items-center justify-between border-b border-orbit-border pb-2.5">
-            <div className="flex items-center gap-2 text-slate-200 font-semibold text-xs uppercase tracking-wider">
-              <Layers className="w-3.5 h-3.5 text-amber-400" />
-              <span>Optical Segmentation & Centroid Detection</span>
-            </div>
-            {result && (
-              <span className="text-[11px] font-mono tabular-nums text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">
-                Latency: {result.processing_time_ms} ms
-              </span>
-            )}
-          </div>
-
-          {/* Preview Image with Overlaid Centroid Reticle */}
-          <div className="relative w-full h-[360px] bg-[#06080d] rounded-md overflow-hidden border border-orbit-border flex items-center justify-center">
-            {previewUrl ? (
-              <div className="relative max-w-full max-h-full">
-                <img
-                  src={previewUrl}
-                  alt="Sky frame preview"
-                  className="max-h-[360px] object-contain rounded"
-                />
-
-                {/* Overlaid Detected Optical Centroid */}
-                {result?.primary_candidate && (
-                  <div
-                    style={{
-                      left: `${(result.primary_candidate.centroid_px[0] / result.dimensions.width) * 100}%`,
-                      top: `${(result.primary_candidate.centroid_px[1] / result.dimensions.height) * 100}%`,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className="absolute pointer-events-none flex flex-col items-center"
-                  >
-                    <div className="w-8 h-8 rounded-full border border-sky-400 bg-sky-500/20 flex items-center justify-center">
-                      <div className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                    </div>
-                    <span className="bg-orbit-background/95 border border-orbit-border text-sky-300 text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded mt-1 shadow">
-                      Centroid: ({result.primary_candidate.centroid_px[0]}, {result.primary_candidate.centroid_px[1]})
-                    </span>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="text-center p-6 space-y-2 text-slate-500">
-                <ImageIcon className="w-8 h-8 mx-auto text-slate-600" />
-                <p className="text-xs">No image loaded. Upload a frame or generate a synthetic sky above.</p>
-              </div>
-            )}
-          </div>
-
-          {/* Results Analysis Cards */}
-          {result && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-xs">
-              <div className="bg-orbit-background p-2.5 rounded-md border border-orbit-border space-y-0.5">
-                <span className="text-slate-400 text-[10px] block">Candidate Regions</span>
-                <span className="font-mono tabular-nums text-base font-bold text-slate-100">
-                  {result.candidates_count}
-                </span>
-                <span className="text-[10px] text-slate-500 block">Connected bright contours</span>
-              </div>
-
-              <div className="bg-orbit-background p-2.5 rounded-md border border-orbit-border space-y-0.5">
-                <span className="text-slate-400 text-[10px] block">Primary Centroid Area</span>
-                <span className="font-mono tabular-nums text-base font-bold text-amber-400">
-                  {result.primary_candidate?.area_px ?? 0} px²
-                </span>
-                <span className="text-[10px] text-slate-500 block">0th raw spatial moment (m00)</span>
-              </div>
-
-              <div className="bg-orbit-background p-2.5 rounded-md border border-orbit-border space-y-0.5">
-                <span className="text-slate-400 text-[10px] block">Isoperimetric Circularity</span>
-                <span className="font-mono tabular-nums text-base font-bold text-sky-400">
-                  {result.primary_candidate?.circularity ?? 0}
-                </span>
-                <span className="text-[10px] text-slate-500 block">4π·Area / Perimeter² (1.0 = circle)</span>
-              </div>
-            </div>
-          )}
-
-          {/* Educational Note */}
-          <div className="bg-orbit-background p-3 rounded-md border border-orbit-border flex items-start gap-2.5 text-xs text-slate-400">
-            <Info className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-            <p className="leading-relaxed text-[11px]">
-              <strong>Image Processing Limitations:</strong> Pure luminance thresholding cannot distinguish the actual Sun from high-albedo cloud boundaries, lens flare, or specular reflections on vehicle windshields. SkyMap AR uses OpenCV moment analysis as an experimental comparison metric alongside astronomical vectors, never as unverified ground truth.
-            </p>
-          </div>
-        </div>
-      </div>
+          </section>
+        </>
+      )}
     </div>
   );
+}
+
+function Step({ n, title, text, stages, data, scale = 1 }: { n: number; title: string; text: string; stages: Stages; data: Uint8Array; scale?: number }) {
+  return (
+    <li>
+      <Pixels
+        width={stages.width}
+        height={stages.height}
+        className="w-full max-h-64 bg-black rounded-md"
+        label={title}
+        deps={[data]}
+        paint={(g) => {
+          const img = g.createImageData(stages.width, stages.height);
+          for (let i = 0; i < data.length; i++) {
+            img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = data[i] * scale;
+            img.data[i * 4 + 3] = 255;
+          }
+          g.putImageData(img, 0, 0);
+        }}
+      />
+      <h3 className="font-semibold text-white mt-2">{n}. {title}</h3>
+      <p className="text-sm text-slate-300">{text}</p>
+    </li>
+  );
+}
+
+function Pixels({ width, height, paint, deps, className, label }: { width: number; height: number; paint: (g: CanvasRenderingContext2D) => void; deps: unknown[]; className?: string; label: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const g = ref.current?.getContext('2d');
+    if (g) paint(g);
+  }, deps);
+  return <canvas ref={ref} width={width} height={height} role="img" aria-label={label} className={`block max-w-full object-contain ${className ?? ''}`} />;
 }

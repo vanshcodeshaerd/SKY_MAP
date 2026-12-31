@@ -80,6 +80,8 @@ export interface MissionProgressContextValue {
   recordBodyDiscovery: (bodyId: CelestialBodyId) => void;
   exportProgressCsv: () => void;
   passSafetyQuiz: () => void;
+  /** XP earned in the AR games */
+  awardGameXp: (amount: number, reason: string) => void;
   lastNewlyCompleted: MissionId[];
   clearLastNewlyCompleted: () => void;
   lastXpGain: XpGainEvent | null;
@@ -400,6 +402,14 @@ export function MissionProgressProvider({
     setProgress((prev) => storeSafetyQuizPassed(prev));
   }, []);
 
+  const awardGameXp = useCallback(
+    (amount: number, reason: string) => {
+      setProgress((prev) => addStargazerXp(prev, amount));
+      pushXpEvents([{ amount, reason }]);
+    },
+    [pushXpEvents]
+  );
+
   const clearLastXpGain = useCallback(() => {
     setLastXpGain(null);
   }, []);
@@ -466,6 +476,7 @@ export function MissionProgressProvider({
       recordBodyDiscovery,
       exportProgressCsv,
       passSafetyQuiz,
+      awardGameXp,
       lastNewlyCompleted,
       clearLastNewlyCompleted,
       lastXpGain,
@@ -492,6 +503,7 @@ export function MissionProgressProvider({
       recordBodyDiscovery,
       exportProgressCsv,
       passSafetyQuiz,
+      awardGameXp,
       lastNewlyCompleted,
       clearLastNewlyCompleted,
       lastXpGain,

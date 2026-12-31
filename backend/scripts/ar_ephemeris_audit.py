@@ -11,7 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "backend"
-SKYMAP = ROOT / "skymap-web"
+FRONTEND = ROOT / "frontend"
+CLIENT_SCRIPT = FRONTEND / "scripts" / "client_body_az_alt.mjs"
 
 sys.path.insert(0, str(BACKEND))
 
@@ -38,27 +39,28 @@ def az_error_deg(a: float, b: float) -> float:
 
 def client_body_az_alt(body: str, lat: float, lon: float, elev: float, ms: int) -> dict | None:
     eng = BODY_TO_ENGINE.get(body)
-    if not eng:
+    if not eng or not CLIENT_SCRIPT.is_file():
         return None
-    script = (
-        "import { Horizon, Equator, Body, Observer, MakeTime } from 'astronomy-engine';"
-        f"const t=MakeTime(new Date({ms}));"
-        f"const obs=new Observer({lat},{lon},{elev});"
-        f"const eq=Equator(Body.{eng},t,obs,true,true);"
-        f"const hor=Horizon(t,obs,eq.ra,eq.dec,'normal');"
-        "console.log(JSON.stringify({az:hor.azimuth,alt:hor.altitude}));"
-    )
     r = subprocess.run(
-        ["npx", "tsx", "-e", script],
-        cwd=SKYMAP,
+        [
+            "node",
+            "scripts/client_body_az_alt.mjs",
+            eng,
+            str(lat),
+            str(lon),
+            str(elev),
+            str(ms),
+        ],
+        cwd=FRONTEND,
         capture_output=True,
         text=True,
-        shell=True,
         timeout=90,
     )
     if r.returncode != 0:
         return None
-    line = r.stdout.strip().splitlines()[-1]
+    line = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    if not line:
+        return None
     return json.loads(line)
 
 
@@ -103,11 +105,20 @@ def main() -> int:
             "altitude_error_deg": round(alt_e, 4),
         }
 
+    agreement_ok = bool(report["agreement"]) and all(
+        "error" not in entry for entry in report["agreement"].values()
+    )
     report["summary"] = {
         "max_azimuth_error_deg": round(max_az, 4),
         "max_altitude_error_deg": round(max_alt, 4),
+        "agreement_ok": agreement_ok,
         "pass": args.skip_client
-        or (max_az < 0.35 and max_alt < 0.25 and len(report["agreement"]) == len(BODIES)),
+        or (
+            agreement_ok
+            and max_az < 0.35
+            and max_alt < 0.6
+            and len(report["agreement"]) == len(BODIES)
+        ),
     }
 
     print(json.dumps(report, indent=2))

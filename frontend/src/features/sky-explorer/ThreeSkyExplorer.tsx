@@ -1,25 +1,7 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import {
-  Compass,
-  Play,
-  Pause,
-  Clock,
-  Sunrise,
-  Sunset,
-  Eye,
-  Layers,
-  AlertCircle,
-  Sparkles,
-  ZoomIn,
-  HelpCircle,
-  Globe,
-  Info,
-  User,
-  Crosshair,
-  BookOpen,
-} from 'lucide-react';
+import { Crosshair, Pause, Play, Sliders, X } from 'lucide-react';
 import {
   GeodeticLocation,
   DiurnalWaypoint,
@@ -41,8 +23,15 @@ import {
   getSaturnRingTexture,
   loadSolarSystemScopeTexture,
 } from '../../services/planetTextures';
-import { calculateStarPositions, CONSTELLATION_DEFS, CalculatedStar } from '../../services/starCatalog';
+import { LINES, STAR, STARS, centreOf, skyTurner, type Vec } from '../../services/starSky';
+import { PICTURES } from '../../data/starPictures';
+import { clock, directionWord, heightWord } from '../../services/skyWords';
+import { PlanetDiscoveryModal } from '../ar-view/PlanetDiscoveryModal';
 import { CelestialBodySelector } from '../../components/CelestialBodySelector';
+
+/** Just inside the dome that the planets move on. */
+const STAR_DOME = 80;
+const LINKS = Object.values(LINES).flat();
 
 interface ThreeSkyExplorerProps {
   location: GeodeticLocation;
@@ -102,7 +91,7 @@ export function ThreeSkyExplorer({
   const pointLightRef = useRef<THREE.PointLight | null>(null);
   const groundDiscRef = useRef<THREE.Mesh | null>(null);
   const diurnalGroupRef = useRef<THREE.Group | null>(null);
-  const constellationsGroupRef = useRef<THREE.Group | null>(null);
+  const starSkyRef = useRef<{ stars: THREE.Points; group: THREE.Group; links: THREE.LineSegments; names: { id: string; sprite: THREE.Sprite }[] } | null>(null);
   const labelsGroupRef = useRef<THREE.Group | null>(null);
   const leadersGroupRef = useRef<THREE.Group | null>(null);
   const avatarGroupRef = useRef<THREE.Group | null>(null);
@@ -211,53 +200,48 @@ export function ThreeSkyExplorer({
     return new THREE.CanvasTexture(canvas);
   };
 
-  // Text sprite creator
-  const createTextSprite = (text: string, color: string = '#F59E0B', size: number = 44) => {
+  /** Words on a canvas exactly as wide as they need, so long names are never cut off. */
+  const paintLabel = (sprite: THREE.Sprite, text: string, color: string, size: number, plate: boolean) => {
+    if (sprite.userData.text === text && sprite.userData.color === color) return;
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 128;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = color;
-    ctx.font = `bold ${size}px monospace, system-ui, sans-serif`;
+    const font = `600 ${size * 2}px Inter, system-ui, sans-serif`;
+    ctx.font = font;
+    canvas.width = Math.ceil(ctx.measureText(text).width) + size * 2;
+    canvas.height = size * 4;
+    ctx.font = font;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 128, 64);
-
+    if (plate) {
+      ctx.fillStyle = 'rgba(6, 10, 18, 0.82)';
+      ctx.beginPath();
+      ctx.roundRect?.(0, size * 0.4, canvas.width, size * 3.2, size * 0.6);
+      ctx.fill();
+    } else {
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = size / 3;
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
     const texture = new THREE.CanvasTexture(canvas);
-    const spriteMat = new THREE.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: false,
-    });
-    const sprite = new THREE.Sprite(spriteMat);
-    sprite.scale.set(16, 8, 1);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    sprite.material.map?.dispose();
+    sprite.material.map = texture;
+    sprite.material.needsUpdate = true;
+    sprite.scale.set(canvas.width / 17, canvas.height / 17, 1);
+    sprite.userData.text = text;
+    sprite.userData.color = color;
+  };
+
+  const createTextSprite = (text: string, color: string = '#F59E0B', size: number = 44) => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false }));
+    paintLabel(sprite, text, color, size, false);
     return sprite;
   };
 
-  // Update Body Label Sprite
   const updateBodyLabel = (bodyId: CelestialBodyId, text: string, color: string = '#FCD34D') => {
     const sprite = bodyLabelsRef.current[bodyId];
-    if (!sprite) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = 'rgba(10, 15, 29, 0.88)';
-    ctx.roundRect ? ctx.roundRect(14, 20, 228, 88, 14) : ctx.fillRect(14, 20, 228, 88);
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    ctx.fillStyle = color;
-    ctx.font = 'bold 36px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 128, 64);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    sprite.material.map = texture;
-    sprite.material.needsUpdate = true;
+    if (sprite) paintLabel(sprite, text, color, 34, true);
   };
 
   // Build Procedural 3D Human Stargazer Avatar with Dynamic Telescope
@@ -437,54 +421,37 @@ export function ThreeSkyExplorer({
     scene.add(pointLight);
     pointLightRef.current = pointLight;
 
-    // E2. 2,500 Starfield Particles (Deep Space)
-    const starCount = 2500;
+    // E2. The same real stars and star pictures as the AR scanner; the time effect below puts them in place
     const starGeo = new THREE.BufferGeometry();
-    const starPositions = new Float32Array(starCount * 3);
-    const starColors = new Float32Array(starCount * 3);
-
-    const palette = [
-      new THREE.Color(0xffffff),
-      new THREE.Color(0x93c5fd),
-      new THREE.Color(0xfef08a),
-      new THREE.Color(0xfca5a5),
-      new THREE.Color(0xe0f2fe),
-    ];
-
-    for (let i = 0; i < starCount; i++) {
-      // Uniform point on sphere
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * 2.0 * Math.PI;
-      const phi = Math.acos(2.0 * v - 1.0);
-      const r = 250 + Math.random() * 50;
-
-      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = r * Math.cos(phi);
-      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-
-      const col = palette[Math.floor(Math.random() * palette.length)];
-      starColors[i * 3] = col.r;
-      starColors[i * 3 + 1] = col.g;
-      starColors[i * 3 + 2] = col.b;
-    }
-
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
-
-    const starMat = new THREE.PointsMaterial({
-      size: 1.6,
+    starGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(STARS.length * 3), 3));
+    starGeo.setAttribute('color', new THREE.Float32BufferAttribute(STARS.flatMap(({ bv, mag }) => {
+      const c = new THREE.Color(bv < 0.2 ? 0xc4d6ff : bv < 0.9 ? 0xffffff : 0xffd2a0).multiplyScalar(THREE.MathUtils.clamp(1.15 - mag * 0.15, 0.3, 1));
+      return [c.r, c.g, c.b];
+    }), 3));
+    starGeo.setAttribute('size', new THREE.Float32BufferAttribute(STARS.map((x) => THREE.MathUtils.clamp(6.5 - x.mag * 0.95, 1.6, 7)), 1));
+    const starPoints = new THREE.Points(starGeo, new THREE.ShaderMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
-    });
-    const starPoints = new THREE.Points(starGeo, starMat);
+      depthWrite: false,
+      vertexShader: 'attribute float size; varying vec3 vC; void main(){ vC=color; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); gl_PointSize=size*1.5; }',
+      fragmentShader: 'varying vec3 vC; void main(){ float d=length(gl_PointCoord-.5)*2.; if(d>1.) discard; gl_FragColor=vec4(vC,exp(-d*d*3.)); }',
+    }));
+    starPoints.frustumCulled = false;
     scene.add(starPoints);
 
-    // F. Constellation Lines Group
     const constGroup = new THREE.Group();
     scene.add(constGroup);
-    constellationsGroupRef.current = constGroup;
+    const linkGeo = new THREE.BufferGeometry();
+    linkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LINKS.length * 6), 3));
+    const links = new THREE.LineSegments(linkGeo, new THREE.LineBasicMaterial({ color: 0x8fb4ea, transparent: true, opacity: 0.6 }));
+    links.frustumCulled = false;
+    constGroup.add(links);
+    const names = PICTURES.map((picture) => {
+      const sprite = createTextSprite(picture.name, '#a9c4ee', 24);
+      constGroup.add(sprite);
+      return { id: picture.id, sprite };
+    });
+    starSkyRef.current = { stars: starPoints, group: constGroup, links, names };
 
     // F2. Dedicated Labels & Leader Lines Groups (World Space - avoids planet axial rotation tilt)
     const labelsGroup = new THREE.Group();
@@ -552,23 +519,23 @@ export function ThreeSkyExplorer({
     scene.add(axisLine);
 
     // H. Cardinal Direction Sprites
-    const spriteN = createTextSprite('NORTH (0°)', '#ef4444', 36);
+    const spriteN = createTextSprite('North', '#ff8a7a', 36);
     spriteN.position.set(0, 2, -horizonRadius - 8);
     scene.add(spriteN);
 
-    const spriteS = createTextSprite('SOUTH (180°)', '#38bdf8', 36);
+    const spriteS = createTextSprite('South', '#e2e8f0', 36);
     spriteS.position.set(0, 2, horizonRadius + 8);
     scene.add(spriteS);
 
-    const spriteE = createTextSprite('EAST (90°)', '#f59e0b', 36);
+    const spriteE = createTextSprite('East', '#e2e8f0', 36);
     spriteE.position.set(horizonRadius + 8, 2, 0);
     scene.add(spriteE);
 
-    const spriteW = createTextSprite('WEST (270°)', '#f59e0b', 36);
+    const spriteW = createTextSprite('West', '#e2e8f0', 36);
     spriteW.position.set(-horizonRadius - 8, 2, 0);
     scene.add(spriteW);
 
-    const spriteZ = createTextSprite('ZENITH (90°)', '#a855f7', 36);
+    const spriteZ = createTextSprite('Straight up', '#e2e8f0', 36);
     spriteZ.position.set(0, horizonRadius + 8, 0);
     scene.add(spriteZ);
 
@@ -602,15 +569,13 @@ export function ThreeSkyExplorer({
       altRingLine.computeLineDistances();
       scene.add(altRingLine);
 
-      const altLabel = createTextSprite(`+${altDeg}° Altitude`, '#38bdf8', 26);
+      const altLabel = createTextSprite(`${altDeg}° up`, '#94a3b8', 26);
       altLabel.position.set(0, ringY + 1.5, -ringRad);
-      altLabel.scale.set(14, 7, 1);
       scene.add(altLabel);
     });
 
-    const horizonPlaneLabel = createTextSprite('HORIZON PLANE (0° ALTITUDE)', '#0ea5e9', 28);
+    const horizonPlaneLabel = createTextSprite('Horizon', '#94a3b8', 28);
     horizonPlaneLabel.position.set(0, 1.8, -horizonRadius + 14);
-    horizonPlaneLabel.scale.set(20, 10, 1);
     scene.add(horizonPlaneLabel);
 
     // H. Center Observation Platform & Animated 3D Stargazer Avatar
@@ -673,17 +638,10 @@ export function ThreeSkyExplorer({
     centerGroup.add(beaconLine);
 
     // 4. Floating 3D Text Badges Above Stargazer Avatar
-    const youAreHereSprite = createTextSprite('👤 YOU (Stargazer Observer)', '#38bdf8', 34);
+    const youAreHereSprite = createTextSprite('You are here', '#ffffff', 34);
     youAreHereSprite.position.set(0, 3.4, 0);
-    youAreHereSprite.scale.set(16, 8, 1);
-    centerGroup.add(youAreHereSprite);
+    avatarMesh.add(youAreHereSprite); // hidden with the figure when looking from the ground
 
-    const latStr = location.latitude >= 0 ? `${location.latitude.toFixed(2)}°N` : `${Math.abs(location.latitude).toFixed(2)}°S`;
-    const lonStr = location.longitude >= 0 ? `${location.longitude.toFixed(2)}°E` : `${Math.abs(location.longitude).toFixed(2)}°W`;
-    const coordsSprite = createTextSprite(`GPS: ${latStr}, ${lonStr}`, '#facc15', 28);
-    coordsSprite.position.set(0, 2.6, 0);
-    coordsSprite.scale.set(14, 7, 1);
-    centerGroup.add(coordsSprite);
 
     // I. Instantiate All 9 Celestial Bodies with Authentic Procedural Textures, 2K Solar System Scope Upgrade & Axial Tilt
     CELESTIAL_BODY_LIST.forEach((body) => {
@@ -767,7 +725,7 @@ export function ThreeSkyExplorer({
       }
 
       // Floating Name/Altitude Sprite in World Space (never tumbles with planet spin)
-      const label = createTextSprite(`${body.symbol} ${body.name}`, body.color, 32);
+      const label = createTextSprite(body.name, '#ffffff', 34);
       labelsGroup.add(label);
       bodyLabelsRef.current[body.id] = label;
     });
@@ -934,48 +892,20 @@ export function ThreeSkyExplorer({
     };
   }, [location.latitude, location.longitude, location.elevationM]);
 
-  // 2. Real Constellations Geometry & Lines Rendering
+  // 2. Turn the real stars to this place and time
   useEffect(() => {
-    const constGroup = constellationsGroupRef.current;
-    if (!constGroup) return;
-
-    while (constGroup.children.length > 0) {
-      const child = constGroup.children[0];
-      constGroup.remove(child);
-      if (child instanceof THREE.LineSegments) {
-        child.geometry.dispose();
-        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-        else child.material.dispose();
-      }
-    }
-
-    if (!showConstellations) return;
-
-    // Calculate real star positions for current time and location
-    const starsMap: Map<string, CalculatedStar> = calculateStarPositions(location, currentDate, 80);
-
-    const linePoints: THREE.Vector3[] = [];
-
-    CONSTELLATION_DEFS.forEach((c) => {
-      c.lines.forEach(([idA, idB]) => {
-        const sA = starsMap.get(idA);
-        const sB = starsMap.get(idB);
-        if (sA && sB) {
-          linePoints.push(sA.threeJsPos, sB.threeJsPos);
-        }
-      });
-    });
-
-    if (linePoints.length > 0) {
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(linePoints);
-      const lineMat = new THREE.LineBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.45,
-      });
-      const lines = new THREE.LineSegments(lineGeo, lineMat);
-      constGroup.add(lines);
-    }
+    const sky = starSkyRef.current;
+    if (!sky) return;
+    sky.group.visible = showConstellations;
+    const turn = skyTurner({ lat: location.latitude, lon: location.longitude }, currentDate);
+    const put = (v: Vec) => enuToThreeJsVector(new THREE.Vector3(...turn(v)), STAR_DOME);
+    const at = sky.stars.geometry.attributes.position as THREE.BufferAttribute;
+    STARS.forEach((star, i) => at.setXYZ(i, ...put(star.eq).toArray()));
+    at.needsUpdate = true;
+    const ends = sky.links.geometry.attributes.position as THREE.BufferAttribute;
+    LINKS.flat().forEach((hip, i) => ends.setXYZ(i, ...put(STAR.get(hip)!.eq).toArray()));
+    ends.needsUpdate = true;
+    sky.names.forEach(({ id, sprite }) => sprite.position.copy(put(centreOf(id))));
   }, [location, currentDate, showConstellations]);
 
   // 3. Diurnal Trajectory Spline Update for Currently Selected Body
@@ -1074,9 +1004,8 @@ export function ThreeSkyExplorer({
       const v3 = enuToThreeJsVector(enu, bodyRadius);
       mesh.position.copy(v3);
 
-      const sign = pos.altitudeDeg >= 0 ? '+' : '';
-      const labelText = `${body.symbol} ${body.name} (${sign}${pos.altitudeDeg.toFixed(1)}°)`;
-      updateBodyLabel(body.id, labelText, pos.isAboveHorizon ? body.color : '#64748B');
+      const labelText = pos.altitudeDeg >= 0 ? `${body.name}, ${Math.round(pos.altitudeDeg)}° up` : body.name;
+      updateBodyLabel(body.id, labelText, pos.isAboveHorizon ? '#ffffff' : '#94a3b8');
 
       // Base label height above planet sphere in World Space
       let yOffset = body.sizeRadius + 4.5;
@@ -1271,575 +1200,117 @@ export function ThreeSkyExplorer({
 
   const isBelowHorizon = activeCoords.altitudeDeg < 0;
 
+  const activeName = selectedBody === 'Sun' || selectedBody === 'Moon' ? `the ${activeBodyMeta.name}` : activeBodyMeta.name;
+
   return (
     <div className="space-y-4">
-      {/* Planetary Carousel Selector Bar */}
-      <div className="bg-orbit-card border border-orbit-border rounded-lg p-3 space-y-2">
-        <div className="flex items-center justify-between text-xs px-0.5 text-slate-400">
-          <span className="font-semibold text-slate-300 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Solar System Celestial Bodies</span>
-          </span>
-          <span className="text-[11px] text-slate-400 font-mono">
-            Green dot indicates currently in your sky tonight
-          </span>
-        </div>
-        <CelestialBodySelector
-          selectedBody={selectedBody}
-          onSelectBody={(body) => onSelectBody && onSelectBody(body)}
-          allPositions={allPositions}
-        />
-      </div>
+      <header>
+        <h1 className="skymap-page-title text-3xl sm:text-4xl">The whole sky, from the outside</h1>
+        <p className="mt-1 text-slate-300">
+          {isBelowHorizon
+            ? `${activeName.replace(/^t/, 'T')} is below the ground right now. Slide the time to watch it rise.`
+            : `${activeName.replace(/^t/, 'T')} is up in the ${directionWord(activeCoords.azimuthDeg)}, ${heightWord(activeCoords.altitudeDeg)}. The curved line is its path today.`}
+        </p>
+      </header>
 
-      {/* Sub-Horizon Notice */}
-      {isBelowHorizon && (
-        <div className="bg-orbit-card border border-orbit-border rounded-lg p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-300">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-md bg-orbit-elevated text-slate-400 border border-orbit-border">
-              <AlertCircle className="w-4 h-4 text-amber-400" />
-            </div>
-            <div>
-              <p className="font-medium text-slate-200">
-                {activeBodyMeta.name} is currently below the horizon ({activeCoords.altitudeDeg.toFixed(1)}°)
-              </p>
-              <p className="text-slate-400 text-[11px]">
-                {activeBodyMeta.name} is shining beneath the translucent ground disc. Jump to its peak culmination transit or scrub the slider below.
-              </p>
-            </div>
+      <CelestialBodySelector selectedBody={selectedBody} onSelectBody={(body) => onSelectBody && onSelectBody(body)} allPositions={allPositions} />
+
+      <div className="rounded-lg overflow-hidden relative bg-[#06080d] h-[60vh] sm:h-[65vh] min-h-[400px] max-h-[720px]">
+        <div className="absolute top-3 inset-x-3 z-20 flex items-start justify-between gap-2 pointer-events-none">
+          <div className="flex rounded-lg bg-[#0a101b]/95 border border-slate-700 p-1 pointer-events-auto" role="group" aria-label="Where to look from">
+            {([['map', 'From outside'], ['human', 'From the ground']] as const).map(([mode, label]) => (
+              <button key={mode} type="button" aria-pressed={perspectiveMode === mode} onClick={() => setPerspectiveMode(mode)} className={`h-9 px-3 rounded-md text-sm font-medium whitespace-nowrap ${perspectiveMode === mode ? 'bg-slate-100 text-slate-900' : 'text-slate-300 hover:text-white'}`}>{label}</button>
+            ))}
           </div>
-          <button
-            onClick={() => jumpToTime(bodyEvents.culminationUtc)}
-            disabled={!bodyEvents.culminationUtc}
-            className="min-h-[32px] px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-medium flex items-center gap-1.5 whitespace-nowrap transition disabled:opacity-50"
-          >
-            <span>Jump to {activeBodyMeta.name} Peak</span>
+          <button type="button" onClick={() => setShowSpatialGuide(!showSpatialGuide)} aria-expanded={showSpatialGuide} aria-label="View settings and help" className="ar-icon-button pointer-events-auto">
+            {showSpatialGuide ? <X className="w-5 h-5" /> : <Sliders className="w-5 h-5" />}
           </button>
         </div>
-      )}
 
-      {/* 3D Viewport Card - Full-Bleed Digital Observatory Canvas */}
-      <div className="rounded-lg overflow-hidden relative border border-orbit-border bg-[#06080d] h-[60vh] sm:h-[65vh] min-h-[380px] sm:min-h-[440px] max-h-[720px]">
-        {/* Top Info & Mode Controls Bar - Combined flex wrapper prevents any collision */}
-        <div className="absolute top-2 left-2 right-2 sm:top-3 sm:left-3 sm:right-3 z-20 flex items-start justify-between gap-1.5 sm:gap-2 pointer-events-none">
-          {/* Top Left: Coordinates & Planet Scientific Dossier Toggle */}
-          <div className="pointer-events-auto flex flex-col items-start gap-1 max-w-[48%] sm:max-w-xs shrink-0">
-            <div className="bg-orbit-background/95 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-md border border-orbit-border text-xs shadow-lg w-full">
-              <div className="flex items-center justify-between gap-1 sm:gap-2">
-                <div className="flex items-center gap-1 sm:gap-1.5 text-slate-100 font-semibold truncate">
-                  <Compass className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
-                  <span className="truncate text-[11px] sm:text-xs">
-                    {activeBodyMeta.name}
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded text-[8px] sm:text-[9px] uppercase font-bold hidden xs:inline-block sm:inline-block ${
-                      isBelowHorizon
-                        ? 'bg-orbit-elevated text-slate-400 border border-orbit-border'
-                        : 'bg-emerald-950/40 text-emerald-300 border border-emerald-800/60'
-                    }`}
-                  >
-                    {isBelowHorizon ? 'Sub' : 'Vis'}
-                  </span>
-                </div>
-                <button
-                  onClick={() => setShowDossier(!showDossier)}
-                  className={`min-h-[26px] px-1.5 sm:px-2 py-0.5 rounded text-[9px] sm:text-[10px] font-medium flex items-center gap-1 transition shrink-0 ${
-                    showDossier
-                      ? 'bg-amber-500 text-slate-950 shadow-sm'
-                      : 'bg-orbit-elevated text-amber-400 border border-amber-500/30 hover:bg-orbit-elevated'
-                  }`}
-                  title="Scientific Planet Dossier & Facts"
-                >
-                  <BookOpen className="w-3 h-3" />
-                  <span className="hidden sm:inline">{showDossier ? 'Hide' : 'Facts'}</span>
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-300 font-mono tabular-nums text-[9px] sm:text-[11px] pt-1">
-                <span>
-                  Az: <strong className="text-amber-400">{activeCoords.azimuthDeg.toFixed(0)}°</strong>
-                </span>
-                <span>
-                  Alt:{' '}
-                  <strong className={isBelowHorizon ? 'text-slate-400' : 'text-sky-300'}>
-                    {activeCoords.altitudeDeg >= 0 ? '+' : ''}
-                    {activeCoords.altitudeDeg.toFixed(0)}°
-                  </strong>
-                </span>
-                <span className="hidden md:inline">
-                  Dist:{' '}
-                  <strong className="text-slate-300">
-                    {activeCoords.distanceAu < 0.01
-                      ? `${(activeCoords.distanceKm || 0).toLocaleString()} km`
-                      : `${activeCoords.distanceAu.toFixed(3)} AU`}
-                  </strong>
-                </span>
-              </div>
+        {showSpatialGuide && (
+          <div className="absolute top-16 right-3 z-30 w-72 max-w-[calc(100%-1.5rem)] max-h-[calc(100%-5rem)] overflow-y-auto rounded-lg bg-[#0a101b]/95 border border-slate-700 p-4 text-sm text-slate-200 space-y-2">
+            {([
+              ['Star patterns', showConstellations, setShowConstellations],
+              ['All the planets', showAllBodies, setShowAllBodies],
+              ['Farther planets are farther out', scaleMode === 'depth', (on: boolean) => setScaleMode(on ? 'depth' : 'dome')],
+              ['See through the ground', groundMode !== 'solid', (on: boolean) => setGroundMode(on ? 'translucent' : 'solid')],
+            ] as [string, boolean, (on: boolean) => void][]).map(([label, on, set]) => (
+              <label key={label} className="flex items-center justify-between gap-3 min-h-[2.5rem] cursor-pointer">
+                {label}
+                <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} className="w-5 h-5 accent-orbit-primary" />
+              </label>
+            ))}
+            <div className="border-t border-slate-700 pt-3 space-y-2 text-slate-300">
+              <p><b className="text-white">The flat circle</b> is the ground around you. Things above it are in your sky now.</p>
+              <p><b className="text-white">The small person</b> is you, with a telescope that follows the world you choose.</p>
+              <p><b className="text-white">Planets look much bigger here</b> than they do in the real sky.</p>
             </div>
+          </div>
+        )}
 
-            {/* Planet Dossier / Scientific Fact Card */}
-            {showDossier && activeBodyMeta.scientificInfo && (
-              <div className="bg-orbit-background/98 p-3 rounded-md border border-orbit-border text-xs shadow-2xl w-full max-w-sm space-y-2 text-slate-200">
-                <div className="flex items-center justify-between border-b border-orbit-border pb-1.5">
-                  <div>
-                    <h4 className="font-semibold text-white text-xs">{activeBodyMeta.name} Science Dossier</h4>
-                    <span className="text-[10px] text-amber-400 font-mono">{activeBodyMeta.scientificInfo.type}</span>
-                  </div>
-                  <button
-                    onClick={() => setShowDossier(false)}
-                    className="text-slate-400 hover:text-white p-0.5 rounded hover:bg-orbit-elevated"
-                  >
-                    ✕
-                  </button>
-                </div>
+        {perspectiveMode === 'human' && (
+          <div className="absolute inset-0 pointer-events-none grid place-items-center z-10">
+            <Crosshair className="w-7 h-7 text-white/60" />
+          </div>
+        )}
 
-                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                  <div className="bg-orbit-card p-1.5 rounded border border-orbit-border">
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Diameter</span>
-                    <span className="text-white font-mono tabular-nums">{activeBodyMeta.scientificInfo.diameterKm.toLocaleString()} km</span>
-                  </div>
-                  <div className="bg-orbit-card p-1.5 rounded border border-orbit-border">
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Distance from Sun</span>
-                    <span className="text-white font-mono tabular-nums">{activeBodyMeta.scientificInfo.distanceFromSunKm}</span>
-                  </div>
-                  <div className="bg-orbit-card p-1.5 rounded border border-orbit-border">
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Rotation (Day)</span>
-                    <span className="text-white font-mono tabular-nums">{activeBodyMeta.scientificInfo.dayLength}</span>
-                  </div>
-                  <div className="bg-orbit-card p-1.5 rounded border border-orbit-border">
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Orbital Period (Year)</span>
-                    <span className="text-white font-mono tabular-nums">{activeBodyMeta.scientificInfo.yearLength}</span>
-                  </div>
-                  <div className="bg-orbit-card p-1.5 rounded border border-orbit-border">
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Temperature</span>
-                    <span className="text-amber-300 font-mono tabular-nums">{activeBodyMeta.scientificInfo.temperature}</span>
-                  </div>
-                  <div className="bg-orbit-card p-1.5 rounded border border-orbit-border">
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-medium">Moons & Tilt</span>
-                    <span className="text-sky-300 font-mono tabular-nums">
-                      {activeBodyMeta.scientificInfo.moons} moons &bull; {activeBodyMeta.axialTiltDeg}°
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-amber-500/10 border border-amber-500/20 p-2 rounded text-[10px] text-amber-200/90 leading-relaxed">
-                  💡 <strong className="text-amber-300">NASA Fact:</strong> {activeBodyMeta.scientificInfo.specialFact}
-                </div>
-              </div>
+        <div className="absolute bottom-3 inset-x-3 z-20 flex flex-wrap items-end justify-between gap-2 pointer-events-none">
+          <p className="text-sm text-slate-200 [text-shadow:0_1px_5px_#000]">
+            {perspectiveMode === 'human' ? `Facing ${directionWord(humanHeadingDeg)}, ${humanPitchDeg < 0 ? 'towards the ground' : heightWord(humanPitchDeg)}` : 'Drag to turn, pinch or scroll to zoom'}
+          </p>
+          <div className="flex flex-wrap gap-2 pointer-events-auto">
+            {perspectiveMode === 'human' ? (
+              <>
+                {([['Wide', 65], ['Zoom in', 18]] as const).map(([label, fov]) => (
+                  <button key={label} type="button" aria-pressed={humanFov === fov} className="ar-button" onClick={() => {
+                    if (!cameraRef.current) return;
+                    cameraRef.current.fov = fov;
+                    cameraRef.current.updateProjectionMatrix();
+                    setHumanFov(fov);
+                  }}>{label}</button>
+                ))}
+                <button type="button" onClick={snapHumanToBody} className="ar-button-main">Turn to {activeName}</button>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={() => setCameraView(isCloseUp ? 'default' : 'closeUp')} className="ar-button">{isCloseUp ? 'Whole sky' : `Fly to ${activeName}`}</button>
+                <button type="button" onClick={() => setShowDossier(true)} className="ar-button-main">Meet {activeName}</button>
+              </>
             )}
           </div>
-
-          {/* Top Right: Mode Switcher & Quick Camera Controls */}
-          {perspectiveMode === 'map' && (
-            <div className="pointer-events-auto bg-orbit-background/95 p-1 rounded-md border border-orbit-border flex items-center gap-1 shadow-lg max-w-[50%] sm:max-w-none overflow-x-auto scrollbar-none flex-nowrap shrink">
-              {/* Perspective Mode Switcher */}
-              <div className="flex items-center bg-orbit-card rounded p-0.5 border border-orbit-border mr-1 shrink-0">
-                <button
-                  onClick={() => setPerspectiveMode('map')}
-                  className="min-h-[28px] px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500 text-slate-950 flex items-center gap-1 transition whitespace-nowrap"
-                  title="Whole 3D Celestial Map"
-                >
-                  <Globe className="w-3 h-3" />
-                  <span>3D Map</span>
-                </button>
-                <button
-                  onClick={() => setPerspectiveMode('human')}
-                  className="min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-white flex items-center gap-1 transition whitespace-nowrap"
-                  title="Switch to Human POV (Stargazer)"
-                >
-                  <User className="w-3 h-3" />
-                  <span>Human POV</span>
-                </button>
-              </div>
-
-              {/* Scale Mode Selector */}
-              <div className="flex items-center bg-orbit-card rounded p-0.5 border border-orbit-border mr-1">
-                <button
-                  onClick={() => setScaleMode('dome')}
-                  className={`min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium transition whitespace-nowrap ${
-                    scaleMode === 'dome'
-                      ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Dome View: Projects all bodies onto 80-unit celestial sky sphere"
-                >
-                  Dome View
-                </button>
-                <button
-                  onClick={() => setScaleMode('depth')}
-                  className={`min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium transition whitespace-nowrap ${
-                    scaleMode === 'depth'
-                      ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="3D Depth: Arranges bodies radially by astronomical distance (AU) to eliminate overlap"
-                >
-                  3D Depth
-                </button>
-              </div>
-
-              <button
-                onClick={() => setCameraView('default')}
-                className="min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium text-slate-300 hover:bg-orbit-elevated hover:text-white transition whitespace-nowrap"
-              >
-                45° Orbit
-              </button>
-              <button
-                onClick={() => setCameraView('avatarCenter')}
-                className="min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium text-sky-300 hover:bg-orbit-elevated border border-sky-500/30 transition whitespace-nowrap flex items-center gap-1"
-                title="Focus on Stargazer Person"
-              >
-                <User className="w-3 h-3 text-sky-400" />
-                <span>Observer</span>
-              </button>
-              <button
-                onClick={() => setCameraView('focusBody')}
-                className="min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium text-amber-300 hover:bg-orbit-elevated border border-amber-500/30 transition whitespace-nowrap"
-              >
-                Focus
-              </button>
-              <button
-                onClick={() => setCameraView('closeUp')}
-                className={`min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium transition flex items-center gap-1 whitespace-nowrap ${
-                  isCloseUp
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                    : 'text-amber-400 hover:bg-orbit-elevated border border-amber-500/30'
-                }`}
-                title="Inspect 3D Surface"
-              >
-                <ZoomIn className="w-3 h-3" />
-                <span className="hidden sm:inline">Inspect</span>
-              </button>
-              <button
-                onClick={() => setShowConstellations(!showConstellations)}
-                className={`min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium transition whitespace-nowrap ${
-                  showConstellations
-                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {showConstellations ? 'Stars ON' : 'Stars OFF'}
-              </button>
-              <button
-                onClick={() => setShowAllBodies(!showAllBodies)}
-                className={`min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium transition whitespace-nowrap ${
-                  showAllBodies
-                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {showAllBodies ? 'All' : 'Solo'}
-              </button>
-              <button
-                onClick={() => setShowSpatialGuide(!showSpatialGuide)}
-                className={`min-h-[28px] px-2 py-0.5 rounded text-[10px] font-medium transition flex items-center gap-1 whitespace-nowrap ${
-                  showSpatialGuide
-                    ? 'bg-sky-500 text-slate-950 font-semibold'
-                    : 'text-sky-300 hover:bg-orbit-elevated border border-sky-500/30'
-                }`}
-                title="How to Read Spatial 3D Map"
-              >
-                <HelpCircle className="w-3 h-3" />
-                <span className="hidden sm:inline">Guide</span>
-              </button>
-            </div>
-          )}
         </div>
 
-        {/* Human POV Reticle & Heading Tape */}
-        {perspectiveMode === 'human' && (
-          <>
-            {/* Center Crosshairs */}
-            <div className="absolute inset-0 pointer-events-none flex items-center justify-center z-10">
-              <div className="relative flex items-center justify-center opacity-60">
-                <Crosshair className="w-8 h-8 text-sky-400" />
-                <div className="absolute w-2 h-2 rounded-full bg-amber-400" />
-              </div>
-            </div>
-
-            {/* Compass Heading & Elevation Ribbon */}
-            <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 bg-slate-950/90 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-sky-500/40 text-[11px] font-mono flex items-center gap-3 shadow-lg text-sky-200">
-              <span className="flex items-center gap-1">
-                <Compass className="w-3.5 h-3.5 text-amber-400" />
-                <strong>{humanHeadingDeg}°</strong>
-              </span>
-              <span className="text-slate-600">|</span>
-              <span>
-                Elevation:{' '}
-                <strong className={humanPitchDeg >= 0 ? 'text-emerald-400' : 'text-indigo-400'}>
-                  {humanPitchDeg >= 0 ? '+' : ''}
-                  {humanPitchDeg}°
-                </strong>
-              </span>
-              <span className="text-slate-600">|</span>
-              <span className="text-slate-400">Zoom: {humanFov}° FOV</span>
-            </div>
-
-            {/* First-Person Action Quick Bar */}
-            <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 bg-slate-950/90 backdrop-blur-md p-1 rounded-xl border border-slate-800 shadow-lg">
-              {/* Perspective Mode Switcher */}
-              <div className="flex items-center bg-slate-900/90 rounded-lg p-0.5 border border-slate-700 mr-1 shrink-0">
-                <button
-                  onClick={() => setPerspectiveMode('map')}
-                  className="px-2 py-1 rounded text-[10px] sm:text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1 transition whitespace-nowrap"
-                  title="Switch to Whole 3D Celestial Map"
-                >
-                  <Globe className="w-3 h-3" />
-                  <span>3D Map</span>
-                </button>
-                <button
-                  onClick={() => setPerspectiveMode('human')}
-                  className="px-2 py-1 rounded text-[10px] sm:text-xs font-semibold bg-sky-500 text-slate-950 shadow-sm flex items-center gap-1 transition whitespace-nowrap"
-                  title="Human POV (Stargazer)"
-                >
-                  <User className="w-3 h-3" />
-                  <span>Human POV</span>
-                </button>
-              </div>
-
-              <button
-                onClick={snapHumanToBody}
-                className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition flex items-center gap-1.5 shadow-md shadow-amber-500/20 whitespace-nowrap"
-                title={`Turn view directly to ${activeBodyMeta.name}`}
-              >
-                <Crosshair className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Face</span> {activeBodyMeta.name}
-              </button>
-
-              <div className="hidden sm:flex items-center bg-slate-900/90 rounded-xl p-0.5 border border-slate-800">
-                {[
-                  { label: '1x Wide', fov: 65 },
-                  { label: '2x Mid', fov: 40 },
-                  { label: '5x Tele', fov: 18 },
-                ].map((z) => (
-                  <button
-                    key={z.label}
-                    onClick={() => {
-                      if (!cameraRef.current) return;
-                      cameraRef.current.fov = z.fov;
-                      cameraRef.current.updateProjectionMatrix();
-                      setHumanFov(z.fov);
-                    }}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition ${
-                      humanFov === z.fov
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {z.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Bottom Interaction Guide */}
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 bg-slate-950/85 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-sky-500/30 text-[10px] text-slate-300 shadow-md whitespace-nowrap flex items-center gap-1.5">
-              <span>👆 Drag on screen to turn 360° & tilt up · Scroll/Pinch to zoom in</span>
-            </div>
-          </>
+        {showDossier && (
+          <PlanetDiscoveryModal bodyId={selectedBody} coordinates={activeCoords} onClose={() => setShowDossier(false)} closeLabel="Back to the 3D sky" />
         )}
-
-        {/* Spatial Guide Overlay Card */}
-        {showSpatialGuide && (
-          <div className="absolute top-16 right-3 z-30 bg-orbit-background/98 p-3.5 rounded-md border border-orbit-border text-xs shadow-2xl max-w-xs space-y-2 text-slate-200">
-            <div className="flex items-center justify-between border-b border-orbit-border pb-1.5">
-              <span className="font-semibold text-slate-200 flex items-center gap-1.5 text-xs">
-                <Info className="w-3.5 h-3.5 text-amber-400" />
-                <span>3D Celestial Map Guide</span>
-              </span>
-              <button
-                onClick={() => setShowSpatialGuide(false)}
-                className="text-slate-400 hover:text-white p-0.5 rounded hover:bg-orbit-elevated"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="space-y-2 text-[11px] leading-relaxed text-slate-300">
-              <div className="flex items-start gap-2">
-                <span className="text-sm select-none">👤</span>
-                <div>
-                  <strong className="text-white">Observer Station:</strong> The 3D avatar marks your exact GPS coordinates with dynamic polar telescope aiming.
-                </div>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="text-sm select-none">👀</span>
-                <div>
-                  <strong className="text-sky-300">Human POV:</strong> Switch to First-Person Stargazer view to look through the observer's eyes with 360° pan.
-                </div>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="text-sm select-none">🧭</span>
-                <div>
-                  <strong className="text-sky-300">Horizon Disc:</strong> Local tangential plane. Above is visible tonight; below is subterranean.
-                </div>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="text-sm select-none">☀️</span>
-                <div>
-                  <strong className="text-amber-300">Diurnal Trajectory:</strong> Full 24-hour apparent diurnal path across the sky dome.
-                </div>
-              </div>
-              <div className="flex items-start gap-2">
-                <span className="text-sm select-none">📏</span>
-                <div>
-                  <strong className="text-white">Scale Modes:</strong>
-                  <p className="text-slate-400 text-[10px] mt-0.5">
-                    <strong>Dome View:</strong> Illustrative uniform projection.<br/>
-                    <strong>3D Depth:</strong> Arranges planets by astronomical distance (AU).
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Orbit Control Hint */}
-        <div className="absolute bottom-3 left-3 z-10 bg-orbit-background/90 px-2.5 py-1 rounded border border-orbit-border text-[10px] text-slate-300 flex items-center gap-1.5 shadow">
-          <Eye className="w-3 h-3 text-amber-400" />
-          <span className="hidden sm:inline">Drag to Orbit 360° &bull; Scroll to Zoom &bull; Click Planet to Target</span>
-          <span className="sm:hidden">Touch & Drag to Orbit 360°</span>
-        </div>
-
-        {/* Ground Mode Toggle */}
-        <div className="absolute bottom-3 right-3 z-10 bg-orbit-background/90 px-2 py-1 rounded border border-orbit-border flex items-center gap-1.5 text-[11px] text-slate-400 shadow">
-          <Layers className="w-3 h-3 text-sky-400" />
-          <span className="text-[10px]">Ground:</span>
-          {(['translucent', 'solid', 'wireframe'] as const).map((mode) => (
-            <button
-              key={mode}
-              onClick={() => setGroundMode(mode)}
-              className={`px-1.5 py-0.5 rounded capitalize text-[10px] transition ${
-                groundMode === mode
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {mode}
-            </button>
-          ))}
-        </div>
 
         {/* Three.js Canvas Container */}
         <div
           ref={mountRef}
           style={{ touchAction: 'none' }}
-          className="w-full h-[560px] cursor-grab active:cursor-grabbing select-none touch-none"
+          className="w-full h-full cursor-grab active:cursor-grabbing select-none touch-none"
         />
       </div>
 
-      {/* Interactive 24-Hour Time Slider & Motion Controls */}
-      <div className="bg-orbit-card border border-orbit-border rounded-lg p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => setIsPlaying(!isPlaying)}
-              className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition ${
-                isPlaying
-                  ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
-                  : 'bg-orbit-elevated text-slate-200 hover:bg-orbit-elevated border border-orbit-border'
-              }`}
-            >
-              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-              <span>{isPlaying ? 'Pause Motion' : 'Play Motion Animation'}</span>
-            </button>
-
-            {isPlaying && (
-              <div className="flex items-center gap-1.5 text-xs text-slate-400 font-mono">
-                <span>Speed:</span>
-                {[5, 15, 60].map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setPlaybackSpeed(s)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] ${
-                      playbackSpeed === s ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {s}m/s
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <button
-              onClick={() => {
-                if (setIsLive) setIsLive(true);
-                setIsPlaying(false);
-                if (setCurrentDate) setCurrentDate(new Date());
-              }}
-              className={`min-h-[32px] px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition ${
-                isLive
-                  ? 'bg-emerald-950/40 text-emerald-300 border border-emerald-800/60'
-                  : 'bg-orbit-elevated text-slate-400 hover:text-slate-200 border border-orbit-border'
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${isLive ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-              <span>{isLive ? 'Real-Time Sync' : 'Sync Real-Time'}</span>
-            </button>
-          </div>
-
-          {/* Quick Body Event Jump Presets */}
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => jumpToTime(bodyEvents.riseUtc)}
-              disabled={!bodyEvents.riseUtc}
-              className="min-h-[32px] px-2.5 py-1 rounded-md text-xs bg-orbit-elevated border border-orbit-border hover:border-amber-500/40 text-slate-300 hover:text-amber-300 flex items-center gap-1.5 transition disabled:opacity-40"
-            >
-              <Sunrise className="w-3.5 h-3.5 text-amber-400" />
-              <span>{activeBodyMeta.name} Rise</span>
-            </button>
-
-            <button
-              onClick={() => jumpToTime(bodyEvents.culminationUtc)}
-              disabled={!bodyEvents.culminationUtc}
-              className="min-h-[32px] px-2.5 py-1 rounded-md text-xs bg-amber-500/10 border border-amber-500/40 text-amber-300 hover:bg-amber-500/20 flex items-center gap-1.5 transition font-medium disabled:opacity-40"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>Peak Transit</span>
-            </button>
-
-            <button
-              onClick={() => jumpToTime(bodyEvents.setUtc)}
-              disabled={!bodyEvents.setUtc}
-              className="min-h-[32px] px-2.5 py-1 rounded-md text-xs bg-orbit-elevated border border-orbit-border hover:border-amber-500/40 text-slate-300 hover:text-amber-300 flex items-center gap-1.5 transition disabled:opacity-40"
-            >
-              <Sunset className="w-3.5 h-3.5 text-amber-500" />
-              <span>{activeBodyMeta.name} Set</span>
-            </button>
-          </div>
+      <section aria-label="Time" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => { setPlaybackSpeed(15); setIsPlaying(!isPlaying); }} className="ar-button-main">
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
+            {isPlaying ? 'Stop' : 'Play the day'}
+          </button>
+          {([['Rises', bodyEvents.riseUtc], ['Highest', bodyEvents.culminationUtc], ['Sets', bodyEvents.setUtc]] as const).map(([label, at]) => (
+            <button key={label} type="button" onClick={() => jumpToTime(at)} disabled={!at} className="ar-button disabled:opacity-40">{label}{at ? ` ${clock(at)}` : ''}</button>
+          ))}
+          {!isLive && (
+            <button type="button" onClick={() => { setIsPlaying(false); setCurrentDate?.(new Date()); setIsLive?.(true); }} className="ar-button">Back to now</button>
+          )}
         </div>
-
-        {/* 24-Hour Timeline Slider */}
-        <div className="space-y-1.5 pt-1">
-          <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-            <span className="text-slate-400 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-amber-400" />
-              <span>Simulation Time:</span>
-              <strong className="text-amber-300 text-sm">{formatClock(currentMinutes)}</strong>
-            </span>
-            <span className="text-slate-500 text-[11px]">
-              Drag slider to glide {activeBodyMeta.name} along its 24h diurnal arc
-            </span>
-          </div>
-
-          <div className="relative">
-            <input
-              type="range"
-              min={0}
-              max={1439}
-              step={1}
-              value={Math.round(currentMinutes)}
-              onChange={(e) => handleSliderChange(Number(e.target.value))}
-              className="w-full h-1.5 bg-orbit-background rounded appearance-none cursor-pointer accent-amber-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="flex justify-between text-[10px] text-slate-400 font-mono tabular-nums px-0.5">
-            <span>00:00 (Midnight)</span>
-            <span>06:00 (Dawn)</span>
-            <span className="text-amber-400 font-semibold">12:00 (Noon)</span>
-            <span>18:00 (Dusk)</span>
-            <span>23:59</span>
-          </div>
-        </div>
-      </div>
+        <label className="block text-slate-300">
+          Time of day: <b className="text-white tabular-nums">{formatClock(currentMinutes)}</b>
+          <input type="range" min={0} max={1439} step={1} value={Math.round(currentMinutes)} onChange={(e) => handleSliderChange(Number(e.target.value))} className="w-full h-10 accent-orbit-primary cursor-pointer" />
+          <span className="flex justify-between text-sm text-slate-400"><span>Midnight</span><span>Morning</span><span>Noon</span><span>Evening</span><span>Midnight</span></span>
+        </label>
+      </section>
     </div>
   );
 }

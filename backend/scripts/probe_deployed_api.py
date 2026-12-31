@@ -21,7 +21,12 @@ def main() -> int:
         default="https://sky-map-ar.vercel.app",
         help="Origin header to simulate browser CORS preflight",
     )
-    parser.add_argument("--timeout", type=float, default=25.0)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=60.0,
+        help="Per-request timeout (Render free tier may need 45–60s on cold start)",
+    )
     args = parser.parse_args()
 
     base = args.base.rstrip("/")

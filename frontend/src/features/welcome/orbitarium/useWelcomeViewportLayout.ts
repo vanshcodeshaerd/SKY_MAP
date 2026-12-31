@@ -10,6 +10,8 @@ export type WelcomeViewportLayout = {
   copyWidthPercent: number;
   /** Camera view offset so the system fills the right pane. */
   viewShiftRatio: number;
+  /** Moves the system up, so words can sit under it on a phone. */
+  viewLiftRatio: number;
   tier: 'phone' | 'tablet' | 'desktop';
 };
 
@@ -27,8 +29,9 @@ function compute(width: number, height: number): WelcomeViewportLayout {
       fov: width / Math.max(height, 1) < 0.55 ? 54 : 50,
       minDist: 8,
       maxDist: 96,
-      copyWidthPercent,
-      viewShiftRatio: 0.17,
+      copyWidthPercent: 100,
+      viewShiftRatio: 0,
+      viewLiftRatio: 0.24,
       tier: 'phone',
     };
   }
@@ -42,6 +45,7 @@ function compute(width: number, height: number): WelcomeViewportLayout {
       maxDist: 88,
       copyWidthPercent,
       viewShiftRatio: 0.2,
+      viewLiftRatio: 0,
       tier: 'tablet',
     };
   }
@@ -54,6 +58,7 @@ function compute(width: number, height: number): WelcomeViewportLayout {
     maxDist: 82,
     copyWidthPercent,
     viewShiftRatio: 0.22,
+    viewLiftRatio: 0,
     tier: 'desktop',
   };
 }

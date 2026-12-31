@@ -1,20 +1,23 @@
-import { useState, useEffect, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback } from 'react';
 import { Navbar } from './components/Navbar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { SafetyBanner } from './components/SafetyBanner';
 import { CalibrationDrawer } from './components/CalibrationDrawer';
 import { MissionCompleteToast } from './components/MissionCompleteToast';
 import { XpGainToast } from './components/XpGainToast';
+import { MissionHub } from './components/MissionHub';
 import { WelcomeView } from './features/welcome/WelcomeView';
 import { SolarDashboard } from './features/dashboard/SolarDashboard';
-import { ThreeSkyExplorer } from './features/sky-explorer/ThreeSkyExplorer';
-import { ARSkyView } from './features/ar-view/ARSkyView';
-import { CVLab } from './features/cv-lab/CVLab';
 import { useGeolocation } from './hooks/useGeolocation';
 import { useDeviceOrientation } from './hooks/useDeviceOrientation';
 import { MissionProgressProvider, useMissionProgressContext } from './hooks/useMissionProgress';
 import { GeodeticLocation, ManualCalibration, CelestialBodyId } from './types/astronomy';
 import { fetchMagneticDeclination, probeServerHealth, type ServerHealthState } from './services/api';
+
+// The heavy 3D pages load when first opened, which keeps the first visit quick on a phone
+const ThreeSkyExplorer = lazy(() => import('./features/sky-explorer/ThreeSkyExplorer').then((m) => ({ default: m.ThreeSkyExplorer })));
+const ARSkyView = lazy(() => import('./features/ar-view/ARSkyView').then((m) => ({ default: m.ARSkyView })));
+const CVLab = lazy(() => import('./features/cv-lab/CVLab').then((m) => ({ default: m.CVLab })));
 
 type TabId = 'welcome' | 'dashboard' | 'sky3d' | 'ar' | 'cvlab';
 
@@ -75,6 +78,7 @@ function AppMain({
     setManualLocation,
   } = geolocation;
 
+  const [missionsOpen, setMissionsOpen] = useState(false);
   const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
   const [serverHealth, setServerHealth] = useState<ServerHealthState>({
     online: false,
@@ -146,6 +150,11 @@ function AppMain({
     if (activeTab === 'sky3d') markVisitedSky3d();
   }, [activeTab, markVisitedSky3d]);
 
+  const findInSky = (bodyId: CelestialBodyId) => {
+    setSelectedBody(bodyId);
+    setActiveTab('ar');
+  };
+
   return (
     <div className="skymap-app-shell orbitarium-root min-h-screen flex flex-col font-welcome-body text-orbit-foreground">
       <MissionCompleteToast missionIds={lastNewlyCompleted} onDismiss={clearLastNewlyCompleted} />
@@ -159,7 +168,7 @@ function AppMain({
             setActiveTab={setActiveTab}
             location={location}
             onOpenCalibration={() => setIsCalibrationOpen(true)}
-            serverHealth={serverHealth}
+            onOpenMissions={() => setMissionsOpen(true)}
             onRequestGps={requestGpsLocation}
             gpsLoading={gpsLoading}
             isLiveGps={isLiveGps}
@@ -171,22 +180,16 @@ function AppMain({
         <main className="flex-1 w-full min-h-0 bg-orbit-background">
           <WelcomeView
             onNavigate={setActiveTab}
-            onStartDailyChallenge={(bodyId) => {
-              setSelectedBody(bodyId);
-              setActiveTab('ar');
-            }}
-            onStartQuestAr={(bodyId) => {
-              setSelectedBody(bodyId);
-              setActiveTab('ar');
-            }}
-            onOpenBodyInAr={(bodyId) => {
-              setSelectedBody(bodyId);
-              setActiveTab('ar');
-            }}
+            onOpenMissions={() => setMissionsOpen(true)}
+            onOpenBodyInAr={findInSky}
+            location={location}
+            isLiveGps={isLiveGps}
+            onRequestGps={requestGpsLocation}
           />
         </main>
       ) : (
-        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6 pb-24 md:pb-6">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6">
+          <Suspense fallback={<p className="py-24 text-center text-slate-300">Opening the sky</p>}>
           {activeTab === 'dashboard' && (
             <SolarDashboard
               location={location}
@@ -196,6 +199,11 @@ function AppMain({
               setIsLive={setIsLive}
               selectedBody={selectedBody}
               onSelectBody={setSelectedBody}
+              onFindInSky={findInSky}
+              onOpen3D={(id) => {
+                setSelectedBody(id);
+                setActiveTab('sky3d');
+              }}
             />
           )}
           {activeTab === 'sky3d' && (
@@ -245,6 +253,7 @@ function AppMain({
               onConsumeInitialFile={() => setCapturedArFile(null)}
             />
           )}
+          </Suspense>
         </main>
       )}
 
@@ -265,23 +274,24 @@ function AppMain({
         setManualRoll={setManualRoll}
       />
 
+      {missionsOpen && (
+        <MissionHub onClose={() => setMissionsOpen(false)} onNavigate={setActiveTab} onFindInSky={findInSky} />
+      )}
+
       {activeTab !== 'welcome' && (
-      <footer className="border-t border-orbit-border bg-orbit-background/80 backdrop-blur-sm py-4 px-4 text-center text-xs text-orbit-muted-foreground hidden md:block">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>SkyMap AR — Interactive Astronomy for Young Explorers</span>
-          <div className="flex items-center gap-3 text-[11px] font-mono text-orbit-muted-foreground">
-            <span>React 18</span>
-            <span>•</span>
-            <span>Three.js / WebGL</span>
-            <span>•</span>
-            <span>FastAPI</span>
-            <span>•</span>
-            <span>OpenCV 4</span>
-            <span>•</span>
-            <span>Skyfield</span>
-          </div>
-        </div>
-      </footer>
+        <footer className="border-t border-orbit-border px-4 pt-4 pb-28 md:pb-4 text-sm text-slate-400">
+          <details className="max-w-7xl mx-auto">
+            <summary className="cursor-pointer min-h-[2.25rem] flex items-center">Where our pictures and data come from</summary>
+            <ul className="mt-2 space-y-1 max-w-3xl">
+              <li>Planet positions: the Astronomy Engine library, checked against NASA JPL’s DE421 planet tables.</li>
+              <li>Star positions: the European Space Agency’s Hipparcos catalogue.</li>
+              <li>Planet surface maps: Solar System Scope, CC BY 4.0. They are based on NASA images, with some colours made up or made stronger.</li>
+              <li>Photos: NASA, with the full credit under each one.</li>
+              <li>Constellation drawings: Johan Meuris for Stellarium, Free Art License.</li>
+              <li>This is an independent project. It is not made or endorsed by NASA, ISRO or ESA.</li>
+            </ul>
+          </details>
+        </footer>
       )}
 
       {/* Mobile Bottom Navigation Dock (shown on dashboard, 3D, AR, and CV lab) */}

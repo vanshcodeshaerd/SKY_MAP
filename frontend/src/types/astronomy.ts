@@ -253,7 +253,7 @@ export const CELESTIAL_BODIES: Record<CelestialBodyId, CelestialBodyInfo> = {
     funFacts: [
       'Jupiter acts as a cosmic shield for Earth, using its massive gravitational pull to swallow or deflect incoming comets.',
       'The Great Red Spot is a counter-clockwise anticyclonic storm that has raged for over 350 years and could swallow Earth whole.',
-      'Jupiter has 95 officially confirmed moons; its moon Ganymede is larger than Mercury and has its own magnetic field.',
+      'Jupiter has 115 officially recognised moons (August 2026); its moon Ganymede is larger than Mercury and has its own magnetic field.',
     ],
     scientificInfo: {
       type: 'Gas Giant',
@@ -262,7 +262,7 @@ export const CELESTIAL_BODIES: Record<CelestialBodyId, CelestialBodyInfo> = {
       dayLength: '9 h 56 min',
       yearLength: '11.9 Earth years',
       temperature: 'Clouds −110 °C',
-      moons: 95,
+      moons: 115,
       specialFact: 'Mass is 2.5 times that of all other planets combined; Great Red Spot storm is wider than Earth.',
     },
   },
@@ -290,7 +290,7 @@ export const CELESTIAL_BODIES: Record<CelestialBodyId, CelestialBodyInfo> = {
     funFacts: [
       'Saturn has the lowest density of any planet (0.687 g/cm³) — it would literally float in a giant cosmic bathtub of water!',
       'Saturn’s rings span 282,000 km across, yet they are remarkably razor-thin, averaging only 10 to 30 meters in thickness.',
-      'Saturn possesses 146 confirmed moons, the highest count in the solar system, including Titan with rivers of liquid methane.',
+      'Saturn has 293 confirmed moons (August 2026), the highest count in the solar system, including Titan with rivers of liquid methane.',
     ],
     scientificInfo: {
       type: 'Gas Giant',
@@ -299,7 +299,7 @@ export const CELESTIAL_BODIES: Record<CelestialBodyId, CelestialBodyInfo> = {
       dayLength: '10 h 42 min',
       yearLength: '29.4 Earth years',
       temperature: 'Clouds −140 °C',
-      moons: 146,
+      moons: 293,
       specialFact: 'Lowest density of all planets (0.687 g/cm³); would float on a cosmic ocean of water.',
     },
   },
@@ -335,7 +335,7 @@ export const CELESTIAL_BODIES: Record<CelestialBodyId, CelestialBodyInfo> = {
       dayLength: '17 h 14 min',
       yearLength: '84 Earth years',
       temperature: 'Clouds −195 °C',
-      moons: 28,
+      moons: 29,
       specialFact: 'Extreme 97.8° axial tilt means its poles experience 42 years of continuous daylight then darkness.',
     },
   },

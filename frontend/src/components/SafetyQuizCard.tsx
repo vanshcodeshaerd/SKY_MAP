@@ -1,78 +1,52 @@
 import { useState } from 'react';
-import { ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { useMissionProgressContext } from '../hooks/useMissionProgress';
+
+const QUESTIONS = [
+  {
+    q: 'Is it safe to look at the Sun if you do it through a phone camera?',
+    options: [
+      { label: 'Yes, the screen protects my eyes', correct: false },
+      { label: 'No, never point it at the Sun or look at the Sun', correct: true },
+    ],
+    why: 'You could easily glance past the phone at the real Sun, and strong sunlight can also damage the camera.',
+  },
+  {
+    q: 'How should you find where the Sun is?',
+    options: [
+      { label: 'Use the sky map and look only at the screen', correct: true },
+      { label: 'Stare until it lines up', correct: false },
+    ],
+    why: 'The sky map knows where the Sun is, so you never need to look at it.',
+  },
+];
 
 export function SafetyQuizCard() {
   const { progress, passSafetyQuiz } = useMissionProgressContext();
   const [step, setStep] = useState(0);
-  const [passed, setPassed] = useState(false);
+  const [wrong, setWrong] = useState(false);
 
   if (progress.safetyQuizPassed) {
-    return (
-      <div className="w-full max-w-3xl mx-auto mb-4 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 flex items-center gap-2 text-xs text-emerald-300">
-        <CheckCircle2 className="w-4 h-4 shrink-0" />
-        Observer safety quiz passed — Sun AR tools unlocked.
-      </div>
-    );
+    return <p className="flex items-center gap-2 text-sm text-slate-300"><CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0" />You passed the Sun safety check.</p>;
   }
-
-  const questions = [
-    {
-      q: 'Is it safe to look at the Sun through this app’s camera without a solar filter?',
-      options: [
-        { label: 'No — never look at the real Sun directly', correct: true },
-        { label: 'Yes — the phone screen protects my eyes', correct: false },
-      ],
-    },
-    {
-      q: 'When using AR to find the Sun, you should…',
-      options: [
-        { label: 'Point the phone without looking at the Sun; use on-screen guidance only', correct: true },
-        { label: 'Stare at the Sun to align faster', correct: false },
-      ],
-    },
-  ];
-
-  const current = questions[step];
-
-  const handleAnswer = (correct: boolean) => {
-    if (!correct) {
-      setStep(0);
-      return;
-    }
-    if (step + 1 >= questions.length) {
-      passSafetyQuiz();
-      setPassed(true);
-    } else {
-      setStep(step + 1);
-    }
+  const current = QUESTIONS[step];
+  const answer = (correct: boolean) => {
+    setWrong(!correct);
+    if (!correct) return;
+    if (step + 1 === QUESTIONS.length) passSafetyQuiz();
+    else setStep(step + 1);
   };
 
   return (
-    <div className="w-full max-w-3xl mx-auto mb-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
-      <p className="text-xs font-semibold text-amber-300 flex items-center gap-2 mb-2">
-        <ShieldAlert className="w-4 h-4" />
-        Safety quest (required before Sun AR)
-      </p>
-      {passed ? (
-        <p className="text-xs text-emerald-300">Great job — stay safe out there!</p>
-      ) : (
-        <>
-          <p className="text-sm text-slate-200 mb-3">{current.q}</p>
-          <div className="flex flex-col sm:flex-row gap-2">
-            {current.options.map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => handleAnswer(opt.correct)}
-                className="text-left text-xs px-3 py-2 rounded-lg border border-orbit-border bg-orbit-card hover:border-amber-500/40 text-slate-300"
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
+    <section className="border-l-4 border-amber-300 pl-4">
+      <h3 className="text-lg font-semibold text-white">Sun safety check</h3>
+      <p className="text-slate-200 mt-1">{current.q}</p>
+      <div className="grid gap-2 mt-3">
+        {current.options.map((o) => (
+          <button key={o.label} type="button" onClick={() => answer(o.correct)} className="min-h-[2.75rem] px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-left text-white">{o.label}</button>
+        ))}
+      </div>
+      {wrong && <p className="mt-2 text-amber-200" role="status">Not that one. {current.why}</p>}
+    </section>
   );
 }

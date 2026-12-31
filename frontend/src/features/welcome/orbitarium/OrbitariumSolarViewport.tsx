@@ -12,6 +12,8 @@ import {
 import type { WelcomeViewportLayout } from './useWelcomeViewportLayout';
 import { WelcomeResponsiveCamera } from './WelcomeResponsiveCamera';
 
+const calm = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 function useCoarsePointer() {
   const [coarse, setCoarse] = useState(false);
   useEffect(() => {
@@ -31,21 +33,19 @@ function useTex(url: string) {
   return t;
 }
 
-function ringTexture() {
+/** Soft light around the Sun, brightest at its edge. */
+function glowTexture() {
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 1;
+  c.width = c.height = 256;
   const g = c.getContext('2d')!;
-  for (let x = 0; x < 512; x++) {
-    const n = Math.sin(x * 0.35) * 0.2 + Math.sin(x * 0.07) * 0.3 + Math.random() * 0.25;
-    const a =
-      x < 40 ? 0 : x > 500 ? 0 : Math.max(0, Math.min(1, 0.45 + n)) * (x > 300 && x < 320 ? 0.15 : 1);
-    g.fillStyle = `rgba(${210 + n * 30},${190 + n * 30},${150 + n * 20},${a})`;
-    g.fillRect(x, 0, 1, 1);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const light = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  light.addColorStop(0, 'rgba(255,226,160,0.9)');
+  light.addColorStop(0.3, 'rgba(255,190,100,0.55)');
+  light.addColorStop(0.5, 'rgba(255,150,60,0.16)');
+  light.addColorStop(1, 'rgba(255,120,30,0)');
+  g.fillStyle = light;
+  g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
 }
 
 function Ring({ inner, outer }: { inner: number; outer: number }) {
@@ -60,10 +60,10 @@ function Ring({ inner, outer }: { inner: number; outer: number }) {
     }
     return g;
   }, [inner, outer]);
-  const tex = useMemo(ringTexture, []);
+  const tex = useTex('/textures/saturn_ring_alpha.webp');
   return (
     <mesh geometry={geo} rotation={[-Math.PI / 2, 0, 0]}>
-      <meshStandardMaterial map={tex} transparent side={THREE.DoubleSide} depthWrite={false} />
+      <meshBasicMaterial map={tex} color="#e8d9bd" transparent side={THREE.DoubleSide} depthWrite={false} />
     </mesh>
   );
 }
@@ -77,7 +77,7 @@ function planetToInfo(p: OrbitariumPlanet): OrbitariumInfo {
   };
 }
 
-function PlanetMesh({
+export function PlanetMesh({
   p,
   onSelect,
   speed,
@@ -88,11 +88,12 @@ function PlanetMesh({
 }) {
   const orbit = useRef<THREE.Group>(null);
   const body = useRef<THREE.Mesh>(null);
-  const angle = useRef(Math.random() * Math.PI * 2);
+  // Spread around the Sun by the golden angle, so the first view is never bunched up
+  const angle = useRef(ORBITARIUM_PLANETS.indexOf(p) * 2.4 + 0.9);
   const tex = useTex(p.texture);
   const [hover, setHover] = useState(false);
   useFrame((_, d) => {
-    const dt = Math.min(d, 0.05) * speed;
+    const dt = calm ? 0 : Math.min(d, 0.05) * speed;
     angle.current += p.orbitSpeed * dt * 0.5;
     orbit.current?.position.set(
       Math.cos(angle.current) * p.distance,
@@ -139,18 +140,40 @@ function PlanetMesh({
             <sphereGeometry args={[p.radius, 64, 64]} />
             <meshStandardMaterial map={tex} roughness={0.9} metalness={0} />
           </mesh>
+          {/* A larger, unseen ball so small planets are easy to tap */}
+          <mesh visible={false} onClick={(e) => { e.stopPropagation(); onSelect(planetToInfo(p)); }}>
+            <sphereGeometry args={[Math.max(p.radius * 1.3, 1.5), 12, 12]} />
+          </mesh>
           {p.ring && <Ring inner={p.radius * 1.25} outer={p.radius * 2.3} />}
         </group>
+        {p.name === 'Earth' && <MoonMesh />}
       </group>
     </>
   );
 }
 
-function SunMesh({ onSelect }: { onSelect: () => void }) {
-  const tex = useTex('/textures/sun.jpg');
+function MoonMesh() {
+  const turn = useRef<THREE.Group>(null);
+  const tex = useTex('/textures/moon_1k.webp');
+  useFrame((_, d) => {
+    if (turn.current && !calm) turn.current.rotation.y += Math.min(d, 0.05) * 0.5;
+  });
+  return (
+    <group ref={turn}>
+      <mesh position={[1.75, 0.15, 0]}>
+        <sphereGeometry args={[0.27, 32, 32]} />
+        <meshStandardMaterial map={tex} roughness={1} />
+      </mesh>
+    </group>
+  );
+}
+
+export function SunMesh({ onSelect }: { onSelect: () => void }) {
+  const tex = useTex('/textures/sun.webp');
+  const glow = useMemo(glowTexture, []);
   const ref = useRef<THREE.Mesh>(null);
   useFrame((_, d) => {
-    if (ref.current) ref.current.rotation.y += d * 0.03;
+    if (ref.current && !calm) ref.current.rotation.y += d * 0.03;
   });
   return (
     <group>
@@ -164,16 +187,9 @@ function SunMesh({ onSelect }: { onSelect: () => void }) {
         <sphereGeometry args={[3.5, 64, 64]} />
         <meshBasicMaterial map={tex} toneMapped={false} />
       </mesh>
-      <mesh scale={1.18}>
-        <sphereGeometry args={[3.5, 32, 32]} />
-        <meshBasicMaterial
-          color="#ffb347"
-          transparent
-          opacity={0.12}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-        />
-      </mesh>
+      <sprite scale={[15, 15, 1]} raycast={() => null}>
+        <spriteMaterial map={glow} transparent depthWrite={false} blending={THREE.AdditiveBlending} />
+      </sprite>
       <pointLight intensity={900} distance={0} decay={1.6} color="#fff4e0" />
     </group>
   );
