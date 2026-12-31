@@ -23,7 +23,7 @@ import {
   CELESTIAL_BODY_LIST,
 } from '../../types/astronomy';
 import { getAllCelestialPositions, getEclipticPathEnuPoints, CELESTIAL_DETECTION_PRIORITY } from '../../services/astronomyEngine';
-import { getHybridEphemeris } from '../../services/serverEphemeris';
+import { correctedPositions, needsServerPositions, refreshServerPositions } from '../../services/serverEphemeris';
 import { azAltToEnuVector, projectEnuToScreen } from '../../services/coordinateTransforms';
 import { useCameraStream } from '../../hooks/useCameraStream';
 import { STARS, centreOf, skyTurner, type Vec } from '../../services/starSky';
@@ -172,43 +172,22 @@ export function ARSkyView({
     [location, currentDate]
   );
 
-  const clientBodyEnuVectors = useMemo(() => {
-    const vectors = {} as Record<CelestialBodyId, THREE.Vector3>;
-    for (const info of CELESTIAL_BODY_LIST) {
-      const pos = clientEphemeris[info.id];
-      vectors[info.id] = azAltToEnuVector(pos.azimuthDeg, pos.altitudeDeg);
-    }
-    return vectors;
-  }, [clientEphemeris]);
-
-  const [allPositions, setAllPositions] = useState(clientEphemeris);
-  const [bodyEnuVectors, setBodyEnuVectors] = useState<Record<CelestialBodyId, THREE.Vector3>>(
-    clientBodyEnuVectors
+  // Goes up each time the server answers, so its new correction is used at once
+  const [serverAnswers, setServerAnswers] = useState(0);
+  const { positions: allPositions, vectors: activeBodyEnuVectors } = useMemo(
+    () => correctedPositions(clientEphemeris, location, currentDate),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- serverAnswers marks a new correction
+    [clientEphemeris, location, currentDate, serverAnswers]
   );
 
-  const activeBodyEnuVectors =
-    Object.keys(bodyEnuVectors).length >= 8 ? bodyEnuVectors : clientBodyEnuVectors;
-
   useEffect(() => {
-    setAllPositions(clientEphemeris);
-    setBodyEnuVectors(clientBodyEnuVectors);
-  }, [clientEphemeris, clientBodyEnuVectors]);
-
-  useEffect(() => {
-    let cancelled = false;
-    getHybridEphemeris(location, currentDate, serverOnline).then((hybrid) => {
-      if (!cancelled) {
-        // The server sends positions only, so phase and brightness come from the local calculation.
-        const merged = { ...hybrid.positions };
-        for (const { id } of CELESTIAL_BODY_LIST) merged[id] = { ...clientEphemeris[id], ...hybrid.positions[id] };
-        setAllPositions(merged);
-        setBodyEnuVectors(hybrid.vectors);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [location, currentDate, serverOnline, clientEphemeris]);
+    if (!serverOnline || !needsServerPositions(location, currentDate)) return;
+    // A short wait, so dragging the time slider asks once at the end and not at every step
+    const wait = window.setTimeout(() => {
+      refreshServerPositions(location, currentDate).then(() => setServerAnswers((n) => n + 1));
+    }, 400);
+    return () => window.clearTimeout(wait);
+  }, [location, currentDate, serverOnline, serverAnswers]);
 
   const subHorizonCatalog = useMemo(
     () => buildSubHorizonCatalog(allPositions),
